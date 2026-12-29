@@ -1,10 +1,12 @@
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 import os
 import re
+import threading
 import time
 import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import desc, inspect, select, text
 from sqlalchemy.orm import Session, selectinload
@@ -65,6 +67,46 @@ def _is_banking_account(category: str, app_name: str) -> bool:
     return bool(_BANK_APP_RE.search(app_name or ""))
 
 
+_RATE_LOCK = threading.Lock()
+_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if fwd:
+        return fwd
+    return request.client.host if request.client else "unknown"
+
+
+def _check_rate_limit(bucket: str, key: str, max_hits: int, window_seconds: int) -> None:
+    now = time.monotonic()
+    full_key = f"{bucket}:{key}"
+    with _RATE_LOCK:
+        q = _RATE_BUCKETS[full_key]
+        while q and now - q[0] > window_seconds:
+            q.popleft()
+        if len(q) >= max_hits:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many attempts. Please wait a few minutes before retrying.",
+            )
+
+
+def _record_rate_hit(bucket: str, key: str, window_seconds: int) -> None:
+    now = time.monotonic()
+    full_key = f"{bucket}:{key}"
+    with _RATE_LOCK:
+        q = _RATE_BUCKETS[full_key]
+        while q and now - q[0] > window_seconds:
+            q.popleft()
+        q.append(now)
+
+
+def _clear_rate_hits(bucket: str, key: str) -> None:
+    with _RATE_LOCK:
+        _RATE_BUCKETS.pop(f"{bucket}:{key}", None)
+
+
 def _ensure_schema_updates() -> None:
     inspector = inspect(engine)
     tables = set(inspector.get_table_names())
@@ -99,13 +141,25 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_cors_origins = settings.cors_origin_list or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list or ["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_cors_origins,
+    allow_credentials="*" not in _cors_origins,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _to_account_out(acc: VaultAccountModel) -> AccountOut:
@@ -242,9 +296,12 @@ def _verify_single_otp_challenge(
 
 
 @app.post("/api/auth/otp/request", response_model=OtpChallengeResponse)
-def request_otp(body: OtpRequest, db: Session = Depends(get_db)):
+def request_otp(body: OtpRequest, request: Request, db: Session = Depends(get_db)):
     reload_settings_if_env_changed()
     normalized_gmail = (body.main_gmail or "").strip().lower()
+    rate_key = f"{_client_ip(request)}:{normalized_gmail or (body.phone_number or '').strip()}"
+    _check_rate_limit("otp", rate_key, max_hits=6, window_seconds=600)
+    _record_rate_hit("otp", rate_key, window_seconds=600)
     normalized_phone: str | None = None
 
     if body.purpose == "setup":
@@ -452,15 +509,19 @@ def setup_vault_user(body: SetupRequest, db: Session = Depends(get_db)):
 
 
 @app.post("/api/auth/login", response_model=AuthResponse)
-def login_vault_user(body: LoginRequest, db: Session = Depends(get_db)):
+def login_vault_user(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
     reload_settings_if_env_changed()
     normalized = body.main_gmail.strip().lower()
+    login_key = f"{_client_ip(request)}:{normalized}"
+    _check_rate_limit("login_fail", login_key, max_hits=5, window_seconds=900)
     user = db.scalar(select(VaultUser).where(VaultUser.main_gmail == normalized))
     if not user or not verify_verifier(body.auth_verifier, user.auth_verifier_hash):
+        _record_rate_hit("login_fail", login_key, window_seconds=900)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid Main Gmail or Master PIN.",
         )
+    _clear_rate_hits("login_fail", login_key)
 
     trusted = bool(
         body.device_trust_token

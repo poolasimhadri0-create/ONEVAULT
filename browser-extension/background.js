@@ -2,6 +2,8 @@ importScripts('shared/bankingGuard.js', 'shared/vaultCrypto.js');
 
 const DEFAULT_BASE_URL = 'http://16.176.133.45';
 const PENDING_TTL_MS = 5 * 60 * 1000;
+const AUTO_LOCK_ALARM = 'onevault_idle_lock';
+const AUTO_LOCK_MINUTES = 15;
 
 async function getMeta() {
   const res = await chrome.storage.local.get(['ov_meta']);
@@ -20,17 +22,23 @@ async function saveMeta(meta) {
   await chrome.storage.local.set({ ov_meta: meta });
 }
 
+function resetAutoLockAlarm() {
+  chrome.alarms.clear(AUTO_LOCK_ALARM, () => {
+    chrome.alarms.create(AUTO_LOCK_ALARM, { delayInMinutes: AUTO_LOCK_MINUTES });
+  });
+}
+
 async function getSession() {
   const res = await chrome.storage.session.get([
     'ov_unlocked',
-    'ov_pin',
+    'ov_key_b64',
     'ov_token',
     'ov_accounts',
     'ov_pending_save'
   ]);
   return {
-    unlocked: Boolean(res.ov_unlocked && res.ov_pin && res.ov_token),
-    pin: res.ov_pin || '',
+    unlocked: Boolean(res.ov_unlocked && res.ov_key_b64 && res.ov_token),
+    keyBase64: res.ov_key_b64 || '',
     token: res.ov_token || '',
     accounts: Array.isArray(res.ov_accounts) ? res.ov_accounts : [],
     pendingSave: res.ov_pending_save || null
@@ -38,9 +46,24 @@ async function getSession() {
 }
 
 async function clearSession() {
-  await chrome.storage.session.remove(['ov_unlocked', 'ov_pin', 'ov_token', 'ov_accounts', 'ov_pending_save']);
+  await chrome.alarms.clear(AUTO_LOCK_ALARM);
+  await chrome.storage.session.remove([
+    'ov_unlocked',
+    'ov_key_b64',
+    'ov_token',
+    'ov_accounts',
+    'ov_pending_save',
+    'ov_recent_submit',
+    'ov_staged_user'
+  ]);
   await chrome.action.setBadgeText({ text: '' });
 }
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm?.name === AUTO_LOCK_ALARM) {
+    clearSession();
+  }
+});
 
 async function apiJson(baseUrl, path, options = {}) {
   const cleanBase = String(baseUrl || DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
@@ -95,16 +118,32 @@ function inferSiteAppAndCategory(hostname, rawTitle) {
   return { appName: cleanName, category: 'Other' };
 }
 
-async function decryptNonBankingAccounts(rows, pin, mainGmail, saltBase64) {
+function accountMatchesHost(acc, hostRaw) {
+  if (!acc || OneVaultBankingGuard.isBankingAccount(acc.category, acc.appName, acc.notes, '')) {
+    return false;
+  }
+  const cleanHost = String(hostRaw || '').toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+  if (!cleanHost) return false;
+  const domainRoot = cleanHost.split('.')[0] || '';
+  const app = String(acc.appName || '').toLowerCase();
+  const notes = String(acc.notes || '').toLowerCase();
+  return (
+    notes === cleanHost ||
+    notes.endsWith('.' + cleanHost) ||
+    notes.includes(cleanHost) ||
+    (domainRoot.length >= 3 && (app === domainRoot || app.includes(domainRoot) || domainRoot.includes(app)))
+  );
+}
+
+async function decryptNonBankingWithKey(rows, aesKey) {
   const nonBankingRows = (rows || []).filter(
     (r) => !OneVaultBankingGuard.isBankingAccount(r.category, r.app_name, '', '')
   );
-  const key = await OneVaultCrypto.deriveAesKey(pin, mainGmail, saltBase64);
   const decrypted = [];
   for (const row of nonBankingRows) {
-    const password = await OneVaultCrypto.decryptFieldWithKey(row.encrypted_password, row.password_iv, key);
+    const password = await OneVaultCrypto.decryptFieldWithKey(row.encrypted_password, row.password_iv, aesKey);
     const notes = row.encrypted_notes
-      ? await OneVaultCrypto.decryptFieldWithKey(row.encrypted_notes, row.notes_iv, key)
+      ? await OneVaultCrypto.decryptFieldWithKey(row.encrypted_notes, row.notes_iv, aesKey)
       : '';
     if (OneVaultBankingGuard.isBankingAccount(row.category, row.app_name, notes, '')) {
       continue;
@@ -132,7 +171,7 @@ async function saveCredentialInternal(entry, sessionOverride = null) {
     return {
       ok: false,
       blockedBanking: true,
-      error: 'Banking passwords are protected and never saved to web/extension.'
+      error: 'Banking passwords are protected and never saved.'
     };
   }
 
@@ -147,13 +186,14 @@ async function saveCredentialInternal(entry, sessionOverride = null) {
     return { ok: false, needsUnlock: true };
   }
 
+  resetAutoLockAlarm();
   const inferred = inferSiteAppAndCategory(entry.hostname, entry.pageTitle);
-  const appName = (entry.appName || inferred.appName).trim();
+  const appName = (entry.appName || inferred.appName).trim().slice(0, 80);
   const category = entry.category && entry.category !== 'Banking' ? entry.category : inferred.category;
-  const username = String(entry.username || '').trim();
+  const username = String(entry.username || '').trim().slice(0, 120);
   const gmail = username.includes('@') ? username.toLowerCase() : (entry.gmail || meta.mainGmail).trim().toLowerCase();
   const password = String(entry.password || '');
-  const notes = String(entry.notes || entry.hostname || '').trim();
+  const notes = String(entry.notes || entry.hostname || '').trim().slice(0, 240);
 
   if (!password || !gmail) {
     return { ok: false, error: 'Missing password or account email.' };
@@ -170,7 +210,7 @@ async function saveCredentialInternal(entry, sessionOverride = null) {
     return { ok: true, alreadySaved: true, account: existing };
   }
 
-  const key = await OneVaultCrypto.deriveAesKey(sess.pin, meta.mainGmail, meta.saltBase64);
+  const key = await OneVaultCrypto.importAesKeyBase64(sess.keyBase64);
   const encPass = await OneVaultCrypto.encryptFieldWithKey(password, key);
   const encNotes = await OneVaultCrypto.encryptFieldWithKey(notes, key);
   const now = Date.now();
@@ -242,6 +282,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'GET_STATE': {
           const meta = await getMeta();
           const sess = await getSession();
+          if (sess.unlocked) resetAutoLockAlarm();
           sendResponse({
             ok: true,
             isConfigured: Boolean(meta.mainGmail && meta.deviceTrustToken && meta.saltBase64),
@@ -305,10 +346,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             })
           });
 
+          const aesKey = await OneVaultCrypto.deriveAesKey(pin, auth.main_gmail, auth.salt_base64);
+          const keyBase64 = await OneVaultCrypto.exportAesKeyBase64(aesKey);
           const rows = await apiJson(baseUrl, '/api/accounts', {
             headers: { Authorization: `Bearer ${auth.access_token}` }
           });
-          const accounts = await decryptNonBankingAccounts(rows, pin, auth.main_gmail, auth.salt_base64);
+          const accounts = await decryptNonBankingWithKey(rows, aesKey);
           const nextMeta = {
             mainGmail: auth.main_gmail,
             phoneNumber: auth.phone_number || '',
@@ -319,16 +362,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await saveMeta(nextMeta);
           const sessionObj = {
             unlocked: true,
-            pin,
+            keyBase64,
             token: auth.access_token,
             accounts
           };
           await chrome.storage.session.set({
             ov_unlocked: true,
-            ov_pin: pin,
+            ov_key_b64: keyBase64,
             ov_token: auth.access_token,
             ov_accounts: accounts
           });
+          resetAutoLockAlarm();
           await flushPendingSaveIfAny({ ...sessionObj, pendingSave: (await getSession()).pendingSave });
           const freshSess = await getSession();
           sendResponse({ ok: true, meta: nextMeta, accounts: freshSess.accounts });
@@ -350,10 +394,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               device_trust_token: meta.deviceTrustToken
             })
           });
+          const aesKey = await OneVaultCrypto.deriveAesKey(pin, auth.main_gmail, auth.salt_base64);
+          const keyBase64 = await OneVaultCrypto.exportAesKeyBase64(aesKey);
           const rows = await apiJson(meta.backendBaseUrl || DEFAULT_BASE_URL, '/api/accounts', {
             headers: { Authorization: `Bearer ${auth.access_token}` }
           });
-          const accounts = await decryptNonBankingAccounts(rows, pin, auth.main_gmail, auth.salt_base64);
+          const accounts = await decryptNonBankingWithKey(rows, aesKey);
           const nextMeta = {
             ...meta,
             saltBase64: auth.salt_base64,
@@ -362,13 +408,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await saveMeta(nextMeta);
           await chrome.storage.session.set({
             ov_unlocked: true,
-            ov_pin: pin,
+            ov_key_b64: keyBase64,
             ov_token: auth.access_token,
             ov_accounts: accounts
           });
+          resetAutoLockAlarm();
           await flushPendingSaveIfAny({
             unlocked: true,
-            pin,
+            keyBase64,
             token: auth.access_token,
             accounts,
             pendingSave: (await getSession()).pendingSave
@@ -382,10 +429,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const meta = await getMeta();
           const sess = await getSession();
           if (!sess.unlocked) throw new Error('Extension is locked.');
+          resetAutoLockAlarm();
+          const aesKey = await OneVaultCrypto.importAesKeyBase64(sess.keyBase64);
           const rows = await apiJson(meta.backendBaseUrl || DEFAULT_BASE_URL, '/api/accounts', {
             headers: { Authorization: `Bearer ${sess.token}` }
           });
-          const accounts = await decryptNonBankingAccounts(rows, sess.pin, meta.mainGmail, meta.saltBase64);
+          const accounts = await decryptNonBankingWithKey(rows, aesKey);
           await chrome.storage.session.set({ ov_accounts: accounts });
           sendResponse({ ok: true, accounts });
           return;
@@ -403,18 +452,50 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: true, blockedBanking: false, unlocked: false, matches: [] });
             return;
           }
-          const cleanHost = host.replace(/^www\./, '').replace(/^m\./, '');
-          const domainKeyword = cleanHost.split('.')[0] || '';
-          const matches = sess.accounts.filter((a) => {
-            if (OneVaultBankingGuard.isBankingAccount(a.category, a.appName, a.notes, '')) return false;
-            const app = a.appName.toLowerCase();
-            const notes = (a.notes || '').toLowerCase();
-            return (
-              (cleanHost && (notes.includes(cleanHost) || app.includes(cleanHost))) ||
-              (domainKeyword.length >= 3 && (app.includes(domainKeyword) || domainKeyword.includes(app)))
-            );
-          });
+          resetAutoLockAlarm();
+          // Security: NEVER send plaintext passwords until user explicitly clicks an item
+          const matches = sess.accounts
+            .filter((a) => accountMatchesHost(a, host))
+            .map((a) => ({
+              id: a.id,
+              appName: a.appName,
+              username: a.username,
+              gmail: a.gmail
+            }));
           sendResponse({ ok: true, blockedBanking: false, unlocked: true, matches });
+          return;
+        }
+
+        case 'FILL_BY_ID': {
+          const tabUrl = sender?.tab?.url || msg.url || '';
+          let tabHost = '';
+          try {
+            tabHost = new URL(tabUrl).hostname.toLowerCase();
+          } catch {
+            sendResponse({ ok: false, error: 'Invalid tab URL' });
+            return;
+          }
+          if (OneVaultBankingGuard.isBankingSite(tabHost, tabUrl, '')) {
+            sendResponse({ ok: false, blockedBanking: true });
+            return;
+          }
+          const sess = await getSession();
+          if (!sess.unlocked) {
+            sendResponse({ ok: false, error: 'Extension is locked.' });
+            return;
+          }
+          resetAutoLockAlarm();
+          const target = sess.accounts.find((a) => a.id === msg.id);
+          if (!target || !accountMatchesHost(target, tabHost)) {
+            sendResponse({ ok: false, error: 'Domain mismatch blocked for your security.' });
+            return;
+          }
+          sendResponse({
+            ok: true,
+            username: target.username,
+            gmail: target.gmail,
+            password: target.password
+          });
           return;
         }
 
@@ -433,7 +514,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: false, blockedBanking: true });
             return;
           }
-          const username = String(msg.username || '').trim();
+          const username = String(msg.username || '').trim().slice(0, 120);
           if (host && username) {
             await chrome.storage.session.set({
               ov_staged_user: { hostname: host, username, ts: Date.now() }

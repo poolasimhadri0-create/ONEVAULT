@@ -3,7 +3,6 @@
 
   const Guard = globalThis.OneVaultBankingGuard;
   if (!Guard || Guard.isBankingSite(location.hostname, location.href, document.title)) {
-    // Strictly disabled on all banking/financial websites
     return;
   }
 
@@ -14,11 +13,12 @@
   let activePasswordInput = null;
   let stagedUsernameFromStep1 = '';
 
+  const isInsecureHttp = !window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1';
+
   chrome.runtime.sendMessage({ type: 'GET_STAGED_USERNAME', hostname: location.hostname }, (res) => {
     if (res?.username) stagedUsernameFromStep1 = res.username;
   });
 
-  // Also check if a login/signup just redirected here from previous page on same site
   chrome.runtime.sendMessage(
     { type: 'GET_RECENT_SUBMIT', hostname: location.hostname, url: location.href },
     (res) => {
@@ -100,6 +100,13 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = String(text);
+    return node;
+  }
+
   function showSavePrompt(username, password) {
     if (Guard.isBankingSite(location.hostname, location.href, document.title)) return;
     if (!password || password.length < 3) return;
@@ -120,55 +127,60 @@
     const appGuess = hostLabel.split('.')[0] || 'Website';
     const niceName = appGuess.charAt(0).toUpperCase() + appGuess.slice(1);
 
-    shadow.innerHTML = `
-      <style>
-        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-        .card {
-          width: 318px; background: #0B101D; color: #F3F6FC;
-          border: 1px solid rgba(46, 229, 157, 0.55); border-radius: 18px;
-          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55); padding: 14px;
-        }
-        .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-        .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: #2EE59D; }
-        .dot { width: 10px; height: 10px; border-radius: 50%; background: #2EE59D; }
-        .close { background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 16px; padding: 2px 6px; }
-        .site { font-size: 14px; font-weight: 700; color: #F3F6FC; margin-bottom: 2px; }
-        .sub { font-size: 12px; color: #94A3B8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 12px; }
-        .btns { display: flex; gap: 8px; }
-        .btn-save {
-          flex: 1; background: #2EE59D; color: #06291C; border: none; border-radius: 11px;
-          padding: 9px 12px; font-size: 12px; font-weight: 800; cursor: pointer;
-        }
-        .btn-save:hover { background: #24cf8c; }
-        .btn-no {
-          background: #151E32; color: #94A3B8; border: 1px solid #283655; border-radius: 11px;
-          padding: 9px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
-        }
-        .msg { font-size: 12px; color: #2EE59D; font-weight: 600; margin-top: 8px; }
-      </style>
-      <div class="card">
-        <div class="head">
-          <div class="brand"><span class="dot"></span> Save to OneVault?</div>
-          <button class="close" id="ov-close">&times;</button>
-        </div>
-        <div class="site">${niceName} (${hostLabel})</div>
-        <div class="sub">${username ? username : 'Using Primary Vault Gmail'} • ••••••••</div>
-        <div class="btns">
-          <button class="btn-save" id="ov-save">Save Password</button>
-          <button class="btn-no" id="ov-no">Not Now</button>
-        </div>
-        <div class="msg" id="ov-status" style="display:none;"></div>
-      </div>
+    const style = document.createElement('style');
+    style.textContent = `
+      * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .card {
+        width: 318px; background: #0B101D; color: #F3F6FC;
+        border: 1px solid rgba(46, 229, 157, 0.55); border-radius: 18px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55); padding: 14px;
+      }
+      .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+      .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: #2EE59D; }
+      .dot { width: 10px; height: 10px; border-radius: 50%; background: #2EE59D; }
+      .close { background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 16px; padding: 2px 6px; }
+      .site { font-size: 14px; font-weight: 700; color: #F3F6FC; margin-bottom: 2px; }
+      .sub { font-size: 12px; color: #94A3B8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 10px; }
+      .warn { font-size: 11px; color: #FBBF24; margin-bottom: 8px; }
+      .btns { display: flex; gap: 8px; }
+      .btn-save {
+        flex: 1; background: #2EE59D; color: #06291C; border: none; border-radius: 11px;
+        padding: 9px 12px; font-size: 12px; font-weight: 800; cursor: pointer;
+      }
+      .btn-save:hover { background: #24cf8c; }
+      .btn-no {
+        background: #151E32; color: #94A3B8; border: 1px solid #283655; border-radius: 11px;
+        padding: 9px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+      }
+      .msg { font-size: 12px; color: #2EE59D; font-weight: 600; margin-top: 8px; display: none; }
     `;
 
-    shadow.getElementById('ov-close').onclick = removeSavePrompt;
-    shadow.getElementById('ov-no').onclick = removeSavePrompt;
-    shadow.getElementById('ov-save').onclick = () => {
-      const btn = shadow.getElementById('ov-save');
-      const status = shadow.getElementById('ov-status');
-      btn.disabled = true;
-      btn.textContent = 'Saving...';
+    const card = el('div', 'card');
+    const head = el('div', 'head');
+    const brand = el('div', 'brand');
+    brand.appendChild(el('span', 'dot'));
+    brand.appendChild(document.createTextNode('Save to OneVault?'));
+    const closeBtn = el('button', 'close', '×');
+    closeBtn.onclick = removeSavePrompt;
+    head.append(brand, closeBtn);
 
+    const siteDiv = el('div', 'site', `${niceName} (${hostLabel})`);
+    const subDiv = el('div', 'sub', `${username || 'Using Primary Vault Gmail'} • ••••••••`);
+
+    card.append(head, siteDiv, subDiv);
+    if (isInsecureHttp) {
+      card.appendChild(el('div', 'warn', '⚠️ Unencrypted HTTP site — verify before saving'));
+    }
+
+    const btns = el('div', 'btns');
+    const saveBtn = el('button', 'btn-save', 'Save Password');
+    const noBtn = el('button', 'btn-no', 'Not Now');
+    noBtn.onclick = removeSavePrompt;
+
+    const statusDiv = el('div', 'msg');
+    saveBtn.onclick = () => {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Saving...';
       chrome.runtime.sendMessage(
         {
           type: 'SAVE_CREDENTIAL',
@@ -183,27 +195,30 @@
           }
         },
         (resp) => {
-          status.style.display = 'block';
+          statusDiv.style.display = 'block';
           if (resp?.ok) {
-            status.textContent = resp.alreadySaved
+            statusDiv.textContent = resp.alreadySaved
               ? 'Already saved in OneVault!'
               : `Saved ${niceName} to OneVault!`;
             setTimeout(() => {
               if (shadowHost) { shadowHost.remove(); shadowHost = null; }
             }, 1600);
           } else if (resp?.needsUnlock) {
-            status.style.color = '#FBBF24';
-            status.textContent = 'Queued! Click OneVault icon in Chrome bar & enter PIN to finish saving.';
+            statusDiv.style.color = '#FBBF24';
+            statusDiv.textContent = 'Queued! Click OneVault icon in Chrome bar & enter PIN to finish saving.';
           } else {
-            status.style.color = '#FB7185';
-            status.textContent = resp?.error || 'Could not save right now.';
-            btn.disabled = false;
-            btn.textContent = 'Retry Save';
+            statusDiv.style.color = '#FB7185';
+            statusDiv.textContent = resp?.error || 'Could not save right now.';
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Retry Save';
           }
         }
       );
     };
 
+    btns.append(saveBtn, noBtn);
+    card.append(btns, statusDiv);
+    shadow.append(style, card);
     document.documentElement.appendChild(shadowHost);
   }
 
@@ -224,59 +239,56 @@
         fillPillHost.style.cssText = `position:fixed;top:${Math.max(8, rect.bottom + 6)}px;left:${Math.max(8, rect.left)}px;z-index:2147483646;`;
         const shadow = fillPillHost.attachShadow({ mode: 'open' });
 
-        const rowsHtml = resp.matches
-          .slice(0, 4)
-          .map(
-            (m, i) => `
-          <button class="item" data-idx="${i}">
-            <span class="title">${m.appName}</span>
-            <span class="sub">${m.username || m.gmail}</span>
-          </button>`
-          )
-          .join('');
-
-        shadow.innerHTML = `
-          <style>
-            * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-            .box {
-              min-width: 240px; max-width: 310px; background: #0B101D; border: 1px solid #283655;
-              border-radius: 14px; box-shadow: 0 14px 36px rgba(0,0,0,0.55); padding: 6px;
-            }
-            .hdr { font-size: 10px; color: #2EE59D; font-weight: 700; padding: 4px 8px; letter-spacing: .04em; }
-            .item {
-              width: 100%; display: flex; flex-direction: column; align-items: flex-start;
-              background: #151E32; border: 1px solid transparent; border-radius: 10px;
-              padding: 8px 10px; margin-top: 4px; cursor: pointer; text-align: left;
-            }
-            .item:hover { border-color: #2EE59D; }
-            .title { color: #F3F6FC; font-size: 12px; font-weight: 700; }
-            .sub { color: #94A3B8; font-size: 11px; }
-          </style>
-          <div class="box">
-            <div class="hdr">ONEVAULT AUTO-FILL</div>
-            ${rowsHtml}
-          </div>
+        const style = document.createElement('style');
+        style.textContent = `
+          * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+          .box {
+            min-width: 240px; max-width: 310px; background: #0B101D; border: 1px solid #283655;
+            border-radius: 14px; box-shadow: 0 14px 36px rgba(0,0,0,0.55); padding: 6px;
+          }
+          .hdr { font-size: 10px; color: #2EE59D; font-weight: 700; padding: 4px 8px; letter-spacing: .04em; }
+          .warn { font-size: 10px; color: #FBBF24; padding: 2px 8px; }
+          .item {
+            width: 100%; display: flex; flex-direction: column; align-items: flex-start;
+            background: #151E32; border: 1px solid transparent; border-radius: 10px;
+            padding: 8px 10px; margin-top: 4px; cursor: pointer; text-align: left;
+          }
+          .item:hover { border-color: #2EE59D; }
+          .title { color: #F3F6FC; font-size: 12px; font-weight: 700; }
+          .sub { color: #94A3B8; font-size: 11px; }
         `;
 
-        shadow.querySelectorAll('.item').forEach((btn) => {
+        const box = el('div', 'box');
+        box.appendChild(el('div', 'hdr', 'ONEVAULT AUTO-FILL'));
+        if (isInsecureHttp) {
+          box.appendChild(el('div', 'warn', '⚠️ Non-HTTPS site — caution advised'));
+        }
+
+        for (const m of resp.matches.slice(0, 4)) {
+          const btn = el('button', 'item');
+          btn.appendChild(el('span', 'title', m.appName));
+          btn.appendChild(el('span', 'sub', m.username || m.gmail));
           btn.onmousedown = (e) => {
             e.preventDefault();
-            const picked = resp.matches[Number(btn.dataset.idx)];
-            if (!picked) return;
-            const uField = findBestUsernameField(passInput);
-            if (uField) setNativeInputValue(uField, picked.username || picked.gmail);
-            setNativeInputValue(passInput, picked.password);
-            removeFillPill();
+            // Request credential ONLY on explicit user click
+            chrome.runtime.sendMessage({ type: 'FILL_BY_ID', id: m.id, url: location.href }, (cred) => {
+              if (!cred?.ok) return;
+              const uField = findBestUsernameField(passInput);
+              if (uField) setNativeInputValue(uField, cred.username || cred.gmail);
+              setNativeInputValue(passInput, cred.password);
+              removeFillPill();
+            });
           };
-        });
+          box.appendChild(btn);
+        }
 
+        shadow.append(style, box);
         document.documentElement.appendChild(fillPillHost);
       }
     );
   }
 
   function wireInputs() {
-    // Stage step-1 email/username fields even before password screen appears
     const emailFields = document.querySelectorAll(
       'input[type="email"], input[name*="user" i], input[name*="email" i], input[id*="email" i], input[autocomplete="username"]'
     );
@@ -346,7 +358,6 @@
     });
   }
 
-  // Detect SPA button clicks ("Sign up", "Log in", "Create", "Next", "Continue")
   document.addEventListener(
     'click',
     (e) => {
@@ -364,7 +375,6 @@
     true
   );
 
-  // Receive direct Fill commands from Extension Popup
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (Guard.isBankingSite(location.hostname, location.href, document.title)) {
       sendResponse({ ok: false, blockedBanking: true });

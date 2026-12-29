@@ -39,6 +39,21 @@
       },
       keyMaterial,
       { name: 'AES-GCM', length: 256 },
+      true,
+      ['encrypt', 'decrypt']
+    );
+  }
+
+  async function exportAesKeyBase64(aesKey) {
+    const raw = await crypto.subtle.exportKey('raw', aesKey);
+    return bytesToBase64(new Uint8Array(raw));
+  }
+
+  async function importAesKeyBase64(keyBase64) {
+    return crypto.subtle.importKey(
+      'raw',
+      base64ToBytes(keyBase64),
+      { name: 'AES-GCM', length: 256 },
       false,
       ['encrypt', 'decrypt']
     );
@@ -92,6 +107,8 @@
 
   root.OneVaultCrypto = {
     deriveAesKey,
+    exportAesKeyBase64,
+    importAesKeyBase64,
     deriveAuthVerifier,
     encryptFieldWithKey,
     decryptFieldWithKey

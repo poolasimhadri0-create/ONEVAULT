@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "OneVault — Zero-Knowledge Password & Gmail Vault",
-  "version": "1.0.0",
-  "description": "Save and auto-fill Gmail & website passwords with zero-knowledge AES-256-GCM encryption synced to your OneVault mobile app. Banking sites & banking passwords are strictly excluded.",
+  "version": "1.0.1",
+  "description": "Save and auto-fill Gmail & website passwords with zero-knowledge AES-256-GCM encryption. Banking sites & passwords are strictly excluded.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -10,13 +10,17 @@
   },
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "alarms"
   ],
   "host_permissions": [
     "http://16.176.133.45/*",
     "http://*/*",
     "https://*/*"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  },
   "action": {
     "default_popup": "popup/popup.html",
     "default_title": "OneVault Password Manager",

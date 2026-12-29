@@ -572,3 +572,29 @@ def test_otp_edge_cases_and_bulk_import(client: TestClient):
         },
     )
     assert bank_name_res.status_code == 400
+
+    # Security: device_trust_token cannot be used as an API access token
+    trust_as_bearer = client.get(
+        "/api/accounts",
+        headers={"Authorization": f"Bearer {new_trust}"},
+    )
+    assert trust_as_bearer.status_code == 401
+
+    # Security: Brute-force rate limit locks after 5 wrong PIN login attempts
+    for _ in range(5):
+        bad = client.post(
+            "/api/auth/login",
+            json={
+                "main_gmail": "edge@gmail.com",
+                "auth_verifier": "wrong_verifier_00000000",
+            },
+        )
+        assert bad.status_code == 401
+    throttled = client.post(
+        "/api/auth/login",
+        json={
+            "main_gmail": "edge@gmail.com",
+            "auth_verifier": "wrong_verifier_00000000",
+        },
+    )
+    assert throttled.status_code == 429

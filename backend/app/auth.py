@@ -78,7 +78,10 @@ def get_current_user(
             credentials.credentials,
             settings.jwt_secret,
             algorithms=["HS256"],
+            options={"require": ["sub", "exp", "typ"]},
         )
+        if decoded.get("typ") != "access":
+            raise ValueError("Invalid token type")
         user_id = decoded.get("sub")
         if not user_id:
             raise ValueError("Missing sub")

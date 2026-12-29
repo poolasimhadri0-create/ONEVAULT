@@ -4,6 +4,7 @@ let currentTab = { id: null, url: '', hostname: '', isBanking: false };
 let activeState = { accounts: [], meta: {} };
 let otpChannel = 'sms';
 let otpSession = { challengeId: '', saltBase64: '', mainGmail: '', phoneNumber: '', pin: '' };
+let clipClearTimer = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -16,6 +17,13 @@ function showToast(msg) {
 
 function sendBg(msg) {
   return new Promise((resolve) => chrome.runtime.sendMessage(msg, resolve));
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = String(text);
+  return node;
 }
 
 async function detectActiveTab() {
@@ -52,9 +60,11 @@ function renderAccounts() {
   });
 
   const container = $('accounts-list');
-  container.innerHTML = '';
+  container.replaceChildren();
   if (!sorted.length) {
-    container.innerHTML = '<div class="muted" style="padding:14px;text-align:center;">No saved accounts match.</div>';
+    const empty = el('div', 'muted', 'No saved accounts match.');
+    empty.style.cssText = 'padding:14px;text-align:center;';
+    container.appendChild(empty);
     return;
   }
 
@@ -64,21 +74,14 @@ function renderAccounts() {
       keyword.length >= 3 &&
       (acc.appName.toLowerCase().includes(keyword) || (acc.notes || '').toLowerCase().includes(host));
 
-    const div = document.createElement('div');
-    div.className = `acc ${isMatch ? 'match' : ''}`;
-    div.innerHTML = `
-      <div class="acc-info">
-        <div class="acc-name">${acc.appName}</div>
-        <div class="acc-sub">${acc.username ? acc.username + ' • ' : ''}${acc.gmail}</div>
-      </div>
-      <div class="acc-btns">
-        ${!currentTab.isBanking && currentTab.id ? '<button class="chip-btn fill" data-act="fill">Fill</button>' : ''}
-        <button class="chip-btn" data-act="copy">Copy</button>
-      </div>
-    `;
+    const row = el('div', `acc ${isMatch ? 'match' : ''}`);
+    const info = el('div', 'acc-info');
+    info.appendChild(el('div', 'acc-name', acc.appName));
+    info.appendChild(el('div', 'acc-sub', acc.username ? `${acc.username} • ${acc.gmail}` : acc.gmail));
 
-    const fillBtn = div.querySelector('[data-act="fill"]');
-    if (fillBtn) {
+    const btns = el('div', 'acc-btns');
+    if (!currentTab.isBanking && currentTab.id) {
+      const fillBtn = el('button', 'chip-btn fill', 'Fill');
       fillBtn.onclick = () => {
         chrome.tabs.sendMessage(
           currentTab.id,
@@ -89,14 +92,30 @@ function renderAccounts() {
           }
         );
       };
+      btns.appendChild(fillBtn);
     }
 
-    div.querySelector('[data-act="copy"]').onclick = async () => {
-      await navigator.clipboard.writeText(acc.password);
-      showToast(`${acc.appName} password copied!`);
+    const copyBtn = el('button', 'chip-btn', 'Copy');
+    copyBtn.onclick = async () => {
+      const copiedVal = acc.password;
+      await navigator.clipboard.writeText(copiedVal);
+      showToast(`${acc.appName} password copied (auto-clears in 25s)`);
+      clearTimeout(clipClearTimer);
+      clipClearTimer = setTimeout(async () => {
+        try {
+          const cur = await navigator.clipboard.readText().catch(() => '');
+          if (cur === copiedVal || !cur) {
+            await navigator.clipboard.writeText('');
+          }
+        } catch {
+          // ignore if popup closed
+        }
+      }, 25000);
     };
+    btns.appendChild(copyBtn);
 
-    container.appendChild(div);
+    row.append(info, btns);
+    container.appendChild(row);
   }
 }
 
@@ -116,7 +135,7 @@ async function refreshUI() {
     $('sub-status').textContent = 'Sign in with OTP';
     showView('login');
   } else if (!state.unlocked) {
-    $('sub-status').textContent = 'Locked';
+    $('sub-status').textContent = 'Locked (15m auto-lock)';
     $('lock-gmail').textContent = state.meta.mainGmail;
     if (state.hasPendingSave) {
       $('pending-note').style.display = 'block';
@@ -126,7 +145,7 @@ async function refreshUI() {
     }
     showView('lock');
   } else {
-    $('sub-status').textContent = `${state.accounts.length} synced (Banking hidden)`;
+    $('sub-status').textContent = `${state.accounts.length} synced • Auto-lock ON`;
     $('add-gmail').value = state.meta.mainGmail || '';
     showView('vault');
     renderAccounts();
