@@ -768,6 +768,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val assignedId = editingId ?: java.util.UUID.randomUUID().toString()
+        val existingPkg = editingId?.let { id -> payload.accounts.find { it.id == id }?.packageName }.orEmpty()
         val incoming = VaultAccount(
             id = assignedId,
             appName = appName,
@@ -775,7 +776,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             gmail = gmail,
             username = username,
             password = password,
-            notes = notes
+            notes = notes,
+            packageName = existingPkg
         )
         val updated = VaultDomain.upsertAccount(payload, incoming)
         val savedLocal = updated.accounts.find { it.id == assignedId } ?: return

@@ -124,7 +124,14 @@ class CryptoAndVaultTest {
     @Test
     fun autofillMatcher_resolvesFriendlyAppAndMatchesAccounts() {
         assertEquals("Instagram", AutofillMatcher.resolveAppName("com.instagram.android", null))
+        assertEquals("Facebook", AutofillMatcher.resolveAppName("com.facebook.katana", null))
         assertEquals("Flipkart", AutofillMatcher.resolveAppName(null, "www.flipkart.com"))
+        assertEquals(
+            "com.facebook.katana",
+            AutofillMatcher.resolvePackageForAccount(
+                VaultAccount(appName = "Facebook", gmail = "a@gmail.com", password = "p")
+            )
+        )
         assertEquals(AccountCategory.BANKING, AutofillMatcher.resolveCategory("com.snapwork.hdfc", null))
 
         val accounts = listOf(

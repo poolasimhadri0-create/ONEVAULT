@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -52,13 +53,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import com.onevault.app.autofill.AutofillMatcher
 import com.onevault.app.data.model.AccountCategory
+import com.onevault.app.data.model.VaultAccount
 import com.onevault.app.ui.theme.VaultColors
+import androidx.compose.runtime.remember
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 3D rotating vault emblem for the Lock & Setup screens.
@@ -374,6 +386,186 @@ private fun StatPill(
                 color = VaultColors.TextMuted
             )
         }
+    }
+}
+
+private object AppIconMemoryCache {
+    val bitmaps = ConcurrentHashMap<String, ImageBitmap>()
+    val missing = ConcurrentHashMap.newKeySet<String>()
+}
+
+private data class BrandBadgeSpec(
+    val shortText: String,
+    val gradient: List<Color>,
+    val textColor: Color = Color.White
+)
+
+private fun matchBrandBadge(appName: String): BrandBadgeSpec? {
+    val name = appName.trim().lowercase()
+    return when {
+        "instagram" in name -> BrandBadgeSpec(
+            shortText = "IG",
+            gradient = listOf(Color(0xFFF58529), Color(0xFFDD2A7B), Color(0xFF8134AF))
+        )
+        "facebook" in name -> BrandBadgeSpec(
+            shortText = "f",
+            gradient = listOf(Color(0xFF1877F2), Color(0xFF0C5DC7))
+        )
+        "whatsapp" in name -> BrandBadgeSpec(
+            shortText = "WA",
+            gradient = listOf(Color(0xFF25D366), Color(0xFF128C7E))
+        )
+        "snapchat" in name -> BrandBadgeSpec(
+            shortText = "SC",
+            gradient = listOf(Color(0xFFFFFC00), Color(0xFFF5DC00)),
+            textColor = Color(0xFF111827)
+        )
+        "gmail" in name -> BrandBadgeSpec(
+            shortText = "M",
+            gradient = listOf(Color(0xFFEA4335), Color(0xFFC5221F))
+        )
+        "youtube" in name -> BrandBadgeSpec(
+            shortText = "▶",
+            gradient = listOf(Color(0xFFFF0000), Color(0xFFCC0000))
+        )
+        "flipkart" in name -> BrandBadgeSpec(
+            shortText = "F",
+            gradient = listOf(Color(0xFF2874F0), Color(0xFF1652B8))
+        )
+        "amazon" in name -> BrandBadgeSpec(
+            shortText = "a",
+            gradient = listOf(Color(0xFFFF9900), Color(0xFFE67E00)),
+            textColor = Color(0xFF111827)
+        )
+        "phonepe" in name -> BrandBadgeSpec(
+            shortText = "पे",
+            gradient = listOf(Color(0xFF5F259F), Color(0xFF421673))
+        )
+        "paytm" in name -> BrandBadgeSpec(
+            shortText = "₹",
+            gradient = listOf(Color(0xFF00BAF2), Color(0xFF002E6E))
+        )
+        "google pay" in name || "gpay" in name -> BrandBadgeSpec(
+            shortText = "G",
+            gradient = listOf(Color(0xFF4285F4), Color(0xFF0F9D58))
+        )
+        "netflix" in name -> BrandBadgeSpec(
+            shortText = "N",
+            gradient = listOf(Color(0xFFE50914), Color(0xFFB20710))
+        )
+        "twitter" in name || name == "x" || "x (" in name -> BrandBadgeSpec(
+            shortText = "𝕏",
+            gradient = listOf(Color(0xFF1F2937), Color(0xFF090D16))
+        )
+        "telegram" in name -> BrandBadgeSpec(
+            shortText = "TG",
+            gradient = listOf(Color(0xFF26A5E4), Color(0xFF0088CC))
+        )
+        "sbi" in name -> BrandBadgeSpec(
+            shortText = "SBI",
+            gradient = listOf(Color(0xFF1A64B7), Color(0xFF0E3F7A))
+        )
+        "hdfc" in name -> BrandBadgeSpec(
+            shortText = "HD",
+            gradient = listOf(Color(0xFF004C8F), Color(0xFFED232A))
+        )
+        else -> null
+    }
+}
+
+/**
+ * Displays the real installed phone app icon (e.g. Instagram, Facebook) when installed,
+ * or a crisp branded badge / category icon fallback when added from web or offline.
+ */
+@Composable
+fun AppBrandAvatar(
+    appName: String,
+    category: AccountCategory,
+    packageName: String = "",
+    notes: String = "",
+    size: Dp = 44.dp
+) {
+    val context = LocalContext.current
+    val resolvedPkg = remember(appName, packageName, notes) {
+        AutofillMatcher.resolvePackageForAccount(
+            VaultAccount(
+                appName = appName,
+                category = category,
+                gmail = "",
+                password = "",
+                notes = notes,
+                packageName = packageName
+            )
+        )
+    }
+
+    val appBitmap = remember(resolvedPkg) {
+        if (resolvedPkg.isNullOrBlank() || AppIconMemoryCache.missing.contains(resolvedPkg)) {
+            null
+        } else {
+            AppIconMemoryCache.bitmaps[resolvedPkg] ?: run {
+                val loaded = runCatching {
+                    context.packageManager
+                        .getApplicationIcon(resolvedPkg)
+                        .toBitmap(width = 96, height = 96)
+                        .asImageBitmap()
+                }.getOrNull()
+                if (loaded != null) {
+                    AppIconMemoryCache.bitmaps[resolvedPkg] = loaded
+                } else {
+                    AppIconMemoryCache.missing.add(resolvedPkg)
+                }
+                loaded
+            }
+        }
+    }
+
+    if (appBitmap != null) {
+        Image(
+            bitmap = appBitmap,
+            contentDescription = "$appName icon",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, VaultColors.CardBorder, RoundedCornerShape(14.dp))
+        )
+        return
+    }
+
+    val badge = remember(appName) { matchBrandBadge(appName) }
+    if (badge != null) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.linearGradient(badge.gradient)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = badge.shortText,
+                color = badge.textColor,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (badge.shortText.length >= 3) 12.sp else 16.sp
+            )
+        }
+        return
+    }
+
+    val accent = categoryAccent(category)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(accent.copy(alpha = 0.16f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = categoryIcon(category),
+            contentDescription = "$appName icon",
+            tint = accent,
+            modifier = Modifier.size(size * 0.5f)
+        )
     }
 }
 

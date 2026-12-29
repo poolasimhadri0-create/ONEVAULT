@@ -63,6 +63,7 @@ import com.onevault.app.data.remote.LoginRequestDto
 import com.onevault.app.data.remote.VaultApiClient
 import com.onevault.app.security.CryptoManager
 import com.onevault.app.security.KeystoreHelper
+import com.onevault.app.ui.components.AppBrandAvatar
 import com.onevault.app.ui.screens.vaultTextFieldColors
 import com.onevault.app.ui.theme.OneVaultTheme
 import com.onevault.app.ui.theme.VaultColors
@@ -89,7 +90,7 @@ class AutofillAuthActivity : FragmentActivity() {
         val isSaveMode = intent.getBooleanExtra(EXTRA_SAVE_MODE, false)
         val pkgName = intent.getStringExtra(EXTRA_PACKAGE_NAME)
         val webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)
-        val appLabel = AutofillMatcher.resolveAppName(pkgName, webDomain)
+        val appLabel = AutofillMatcher.resolveAppName(pkgName, webDomain, applicationContext)
 
         val usernameId = getParcelableExtraCompat(EXTRA_USERNAME_ID, AutofillId::class.java)
         val passwordId = getParcelableExtraCompat(EXTRA_PASSWORD_ID, AutofillId::class.java)
@@ -127,7 +128,8 @@ class AutofillAuthActivity : FragmentActivity() {
                                     gmail = inferredGmail,
                                     username = saveUsername,
                                     password = savePassword,
-                                    notes = listOfNotNull(webDomain, pkgName).joinToString(" • ")
+                                    notes = listOfNotNull(webDomain, pkgName).joinToString(" • "),
+                                    packageName = pkgName.orEmpty()
                                 )
                                 val updated = VaultDomain.upsertAccount(payload, incoming)
                                 storage.saveEnvelope(CryptoManager.encryptVault(updated, pin))
@@ -313,8 +315,13 @@ private fun AutofillModalContent(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = VaultColors.EmeraldPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
+                    AppBrandAvatar(
+                        appName = appLabel,
+                        category = AutofillMatcher.resolveCategory(pkgName, webDomain),
+                        packageName = pkgName.orEmpty(),
+                        size = 42.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
                             text = if (isSaveMode) "Save $appLabel to OneVault" else "Fill $appLabel Login",
@@ -392,13 +399,26 @@ private fun AutofillModalContent(
                                     border = BorderStroke(1.dp, VaultColors.CardBorder),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(acc.appName, style = MaterialTheme.typography.titleMedium)
-                                        Text(
-                                            text = "${acc.gmail} • ${acc.username}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = VaultColors.EmeraldPrimary
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AppBrandAvatar(
+                                            appName = acc.appName,
+                                            category = acc.category,
+                                            packageName = acc.packageName,
+                                            notes = acc.notes,
+                                            size = 38.dp
                                         )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(acc.appName, style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                text = if (acc.username.isNotBlank()) "${acc.username} • ${acc.gmail}" else acc.gmail,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = VaultColors.EmeraldPrimary
+                                            )
+                                        }
                                     }
                                 }
                             }

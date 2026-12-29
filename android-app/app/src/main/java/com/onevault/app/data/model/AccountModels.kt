@@ -29,6 +29,7 @@ data class VaultAccount(
     val username: String = "",
     val password: String,
     val notes: String = "",
+    val packageName: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
     val history: List<PasswordHistoryEntry> = emptyList()

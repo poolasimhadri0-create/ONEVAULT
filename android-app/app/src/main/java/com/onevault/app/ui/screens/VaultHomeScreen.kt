@@ -78,9 +78,8 @@ import com.onevault.app.data.model.AccountCategory
 import com.onevault.app.data.model.VaultAccount
 import com.onevault.app.security.CryptoManager
 import com.onevault.app.ui.VaultUiState
+import com.onevault.app.ui.components.AppBrandAvatar
 import com.onevault.app.ui.components.Vault3DHeroSummaryCard
-import com.onevault.app.ui.components.categoryAccent
-import com.onevault.app.ui.components.categoryIcon
 import com.onevault.app.ui.theme.VaultColors
 
 @Composable
@@ -605,7 +604,6 @@ private fun AccountVaultRow(
     onUpdatePasswordClick: () -> Unit,
     onRemoveClick: () -> Unit
 ) {
-    val accent = categoryAccent(account.category)
     val days = account.daysSinceUpdate()
 
     Surface(
@@ -619,20 +617,13 @@ private fun AccountVaultRow(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = categoryIcon(account.category),
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            AppBrandAvatar(
+                appName = account.appName,
+                category = account.category,
+                packageName = account.packageName,
+                notes = account.notes,
+                size = 44.dp
+            )
 
             Spacer(modifier = Modifier.width(12.dp))
 
@@ -662,8 +653,13 @@ private fun AccountVaultRow(
                     }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
+                val subLine = if (account.username.isNotBlank() && !account.username.equals(account.gmail, ignoreCase = true)) {
+                    "${account.username} • ${account.gmail}"
+                } else {
+                    account.gmail
+                }
                 Text(
-                    text = account.gmail,
+                    text = subLine,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

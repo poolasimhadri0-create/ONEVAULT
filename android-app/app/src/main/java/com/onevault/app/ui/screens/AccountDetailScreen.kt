@@ -52,9 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.onevault.app.data.model.VaultAccount
 import com.onevault.app.security.CryptoManager
+import com.onevault.app.ui.components.AppBrandAvatar
 import com.onevault.app.ui.components.Vault3DFlipCard
-import com.onevault.app.ui.components.categoryAccent
-import com.onevault.app.ui.components.categoryIcon
 import com.onevault.app.ui.theme.VaultColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -161,19 +160,13 @@ fun AccountDetailScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(categoryAccent(account.category).copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = categoryIcon(account.category),
-                                    contentDescription = null,
-                                    tint = categoryAccent(account.category)
-                                )
-                            }
+                            AppBrandAvatar(
+                                appName = account.appName,
+                                category = account.category,
+                                packageName = account.packageName,
+                                notes = account.notes,
+                                size = 46.dp
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(account.appName, style = MaterialTheme.typography.titleLarge)

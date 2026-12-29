@@ -41,13 +41,17 @@ object AutofillStructureParser {
                 val collector = Collector()
                 traverse(root, collector)
                 if (collector.usernameId != null) {
-                    if (usernameId == null) usernameId = collector.usernameId
+                    if (usernameId == null || collector.usernameValue.isNotBlank()) {
+                        usernameId = collector.usernameId
+                    }
                     if (collector.usernameValue.isNotBlank()) {
                         usernameValue = collector.usernameValue
                     }
                 }
                 if (collector.passwordId != null) {
-                    passwordId = collector.passwordId
+                    if (passwordId == null || collector.passwordValue.isNotBlank()) {
+                        passwordId = collector.passwordId
+                    }
                     if (collector.passwordValue.isNotBlank()) {
                         passwordValue = collector.passwordValue
                     }
@@ -83,50 +87,74 @@ object AutofillStructureParser {
 
         val autofillId = node.autofillId
         if (autofillId != null) {
-            val hints = node.autofillHints?.map { it.lowercase() }.orEmpty()
-            val idEntry = node.idEntry?.lowercase().orEmpty()
-            val hintText = node.hint?.lowercase().orEmpty()
-            val contentDesc = node.contentDescription?.toString()?.lowercase().orEmpty()
-            val htmlAttrs = node.htmlInfo?.attributes?.joinToString(" ") { "${it.first}:${it.second}" }?.lowercase().orEmpty()
-            val combinedHint = "$idEntry $hintText $contentDesc $htmlAttrs"
+            val className = node.className?.lowercase().orEmpty()
+            val isNonInputAction =
+                ("button" in className && "edit" !in className) ||
+                    "checkbox" in className ||
+                    "switch" in className ||
+                    "toggle" in className ||
+                    "imageview" in className
 
-            val rawAutofillText = node.autofillValue?.takeIf { it.isText }?.textValue?.toString().orEmpty()
-            val fallbackText = if (node.inputType != InputType.TYPE_NULL) node.text?.toString().orEmpty() else ""
-            val textVal = rawAutofillText.ifBlank { fallbackText }
+            if (!isNonInputAction) {
+                val hints = node.autofillHints?.map { it.lowercase() }.orEmpty()
+                val idEntry = node.idEntry?.lowercase().orEmpty()
+                val hintText = node.hint?.lowercase().orEmpty()
+                val contentDesc = node.contentDescription?.toString()?.lowercase().orEmpty()
+                val htmlAttrs = node.htmlInfo?.attributes?.joinToString(" ") { "${it.first}:${it.second}" }?.lowercase().orEmpty()
+                val htmlType = node.htmlInfo?.attributes
+                    ?.firstOrNull { it.first.equals("type", ignoreCase = true) }
+                    ?.second?.lowercase().orEmpty()
+                val combinedHint = "$idEntry $hintText $contentDesc $htmlAttrs"
 
-            val isPasswordByHint = hints.any {
-                it == View.AUTOFILL_HINT_PASSWORD || "password" in it || "newpassword" in it
-            } || "password" in combinedHint || "passcode" in combinedHint
+                val variation = node.inputType and InputType.TYPE_MASK_VARIATION
+                val isEditableOrInput =
+                    "edittext" in className ||
+                        node.autofillType == View.AUTOFILL_TYPE_TEXT ||
+                        node.inputType != InputType.TYPE_NULL ||
+                        node.htmlInfo?.tag.equals("input", ignoreCase = true) ||
+                        hints.isNotEmpty()
 
-            val variation = node.inputType and InputType.TYPE_MASK_VARIATION
-            val isPasswordByInputType =
-                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                    variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                if (isEditableOrInput) {
+                    val rawAutofillText = node.autofillValue?.takeIf { it.isText }?.textValue?.toString().orEmpty()
+                    val fallbackText = node.text?.toString().orEmpty()
+                    val textVal = rawAutofillText.ifBlank { fallbackText }.trim()
 
-            val isUsernameByHint = hints.any {
-                it == View.AUTOFILL_HINT_USERNAME ||
-                    it == View.AUTOFILL_HINT_EMAIL_ADDRESS ||
-                    it == View.AUTOFILL_HINT_PHONE ||
-                    "email" in it || "user" in it || "phone" in it
-            } || listOf("email", "gmail", "user", "login", "phone", "mobile", "account").any { it in combinedHint }
+                    val isPasswordByHint = hints.any {
+                        it == View.AUTOFILL_HINT_PASSWORD || "password" in it || "newpassword" in it
+                    } || htmlType == "password" || "password" in combinedHint || "passcode" in combinedHint
 
-            val isEmailByInputType =
-                variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
-                    variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+                    val isPasswordByInputType =
+                        variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
 
-            when {
-                isPasswordByHint || isPasswordByInputType -> {
-                    if (out.passwordId == null || textVal.isNotBlank()) {
-                        out.passwordId = autofillId
-                        if (textVal.isNotBlank()) out.passwordValue = textVal
-                    }
-                }
-                isUsernameByHint || isEmailByInputType -> {
-                    if (out.usernameId == null || textVal.isNotBlank()) {
-                        out.usernameId = autofillId
-                        if (textVal.isNotBlank()) out.usernameValue = textVal
+                    val isUsernameByHint = hints.any {
+                        it == View.AUTOFILL_HINT_USERNAME ||
+                            it == View.AUTOFILL_HINT_EMAIL_ADDRESS ||
+                            it == View.AUTOFILL_HINT_PHONE ||
+                            "email" in it || "user" in it || "phone" in it
+                    } || htmlType == "email" || htmlType == "tel" ||
+                        listOf("email", "gmail", "user", "login", "phone", "mobile", "account", "contact", "identifier").any { it in combinedHint }
+
+                    val isEmailByInputType =
+                        variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+                            variation == InputType.TYPE_CLASS_PHONE
+
+                    when {
+                        isPasswordByHint || isPasswordByInputType -> {
+                            if (out.passwordId == null || textVal.isNotBlank()) {
+                                out.passwordId = autofillId
+                                if (textVal.isNotBlank()) out.passwordValue = textVal
+                            }
+                        }
+                        isUsernameByHint || isEmailByInputType -> {
+                            if (out.usernameId == null || textVal.isNotBlank()) {
+                                out.usernameId = autofillId
+                                if (textVal.isNotBlank()) out.usernameValue = textVal
+                            }
+                        }
                     }
                 }
             }
