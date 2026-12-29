@@ -9,7 +9,8 @@ import {
   MessageSquare,
   Phone,
   RefreshCw,
-  ShieldCheck
+  ShieldCheck,
+  Smartphone
 } from 'lucide-react';
 import { Vault3DShieldOrb } from '../components/Vault3D';
 import { checkBiometricAvailability } from '../security/biometricWebAuthn';
@@ -463,6 +464,16 @@ export function SetupVaultScreen({
           </button>
         </form>
       )}
+      <div className="pt-1 text-center">
+        <a
+          href="/OneVault.apk"
+          download="OneVault.apk"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#151E32] border border-[#283655] hover:border-[#2EE59D]/60 text-xs font-semibold text-[#2EE59D] transition"
+        >
+          <Smartphone className="w-3.5 h-3.5" />
+          Download Android App (OneVault.apk)
+        </a>
+      </div>
     </div>
   );
 }

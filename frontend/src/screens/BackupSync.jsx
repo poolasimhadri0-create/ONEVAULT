@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Download, Fingerprint, Shield, Upload } from 'lucide-react';
+import { Activity, Download, Fingerprint, Shield, Smartphone, Upload } from 'lucide-react';
 import { checkBiometricAvailability, hasRegisteredFingerprint } from '../security/biometricWebAuthn';
 import { VaultApi } from '../security/apiClient';
 
@@ -213,6 +213,15 @@ export function BackupSync({
         >
           Save Settings
         </button>
+
+        <a
+          href="/OneVault.apk"
+          download="OneVault.apk"
+          className="w-full py-2.5 rounded-2xl border border-[#2EE59D]/55 bg-[#2EE59D]/10 hover:bg-[#2EE59D]/18 text-[#2EE59D] text-xs font-bold inline-flex items-center justify-center gap-2 transition"
+        >
+          <Smartphone className="w-4 h-4" />
+          Download Android App (OneVault.apk)
+        </a>
       </div>
     </div>
   );
