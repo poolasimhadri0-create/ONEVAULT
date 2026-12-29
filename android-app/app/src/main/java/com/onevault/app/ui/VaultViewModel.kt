@@ -315,15 +315,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 isBusy = false,
                 isSetupComplete = true,
                 backendConnected = connected,
-                isUnlockSuccess = true,
+                isUnlockSuccess = false,
+                isUnlocked = true,
                 meta = updatedMeta,
                 accounts = payload.accounts,
                 currentTab = VaultTab.HOME,
                 pinError = null
             )
         }
-        delay(220L)
-        _uiState.update { it.copy(isUnlockSuccess = false, isUnlocked = true) }
     }
 
     fun unlockWithPin(pin: String) {
@@ -408,13 +407,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isBusy = false,
                         backendConnected = false,
-                        isUnlockSuccess = true,
+                        isUnlockSuccess = false,
+                        isUnlocked = true,
                         accounts = payload.accounts,
                         pinError = null
                     )
                 }
-                delay(220L)
-                _uiState.update { it.copy(isUnlockSuccess = false, isUnlocked = true) }
             }.onFailure {
                 _uiState.update {
                     it.copy(isBusy = false, pinError = "Wrong PIN. Please try again.")
@@ -521,6 +519,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openAccount(accountId: String) {
         _uiState.update { it.copy(selectedAccountId = accountId) }
+    }
+
+    fun refreshFromLocalCache() {
+        val pin = activePin ?: return
+        val env = storage.loadEnvelope() ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { CryptoManager.decryptVault(env, pin) } }
+            res.onSuccess { decrypted ->
+                currentPayload = decrypted
+                _uiState.update { it.copy(accounts = decrypted.accounts) }
+            }
+        }
     }
 
     fun closeAccountDetail() {

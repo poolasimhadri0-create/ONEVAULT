@@ -1,38 +1,54 @@
 package com.onevault.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -54,21 +70,34 @@ import com.onevault.app.ui.theme.VaultColors
 class MainActivity : FragmentActivity() {
 
     private var activeViewModel: VaultViewModel? = null
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Block screenshots and screen recording when sensitive credentials are displayed
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> activeViewModel?.onAppBackgrounded()
-                Lifecycle.Event.ON_START -> activeViewModel?.onAppForegrounded()
+                Lifecycle.Event.ON_START -> {
+                    activeViewModel?.onAppForegrounded()
+                    activeViewModel?.refreshFromLocalCache()
+                }
                 else -> Unit
             }
         })
@@ -133,54 +162,29 @@ private fun OneVaultRoot(
 ) {
     val state by viewModel.uiState.collectAsState()
 
-    // Auto-open Fingerprint prompt when landing on the Lock screen
     LaunchedEffect(state.isSetupComplete, state.isUnlocked, state.meta.biometricEnabled) {
         if (state.isSetupComplete && !state.isUnlocked && !state.isUnlockSuccess && state.meta.biometricEnabled) {
             onLaunchBiometric()
         }
     }
 
-    val routeKey = when {
+    val authStage = when {
         !state.isSetupComplete -> "setup"
         !state.isUnlocked -> "lock"
-        state.selectedAccount != null -> "detail_${state.selectedAccount?.id}"
-        else -> "tab_${state.currentTab.name}"
+        else -> "main"
     }
 
     Scaffold(
         containerColor = VaultColors.ObsidianBg,
         bottomBar = {
-            if (state.isSetupComplete && state.isUnlocked && state.selectedAccount == null) {
-                NavigationBar(containerColor = VaultColors.SurfaceDark) {
-                    NavigationBarItem(
-                        selected = state.currentTab == VaultTab.HOME,
-                        onClick = { viewModel.selectTab(VaultTab.HOME) },
-                        icon = { Icon(Icons.Rounded.Shield, contentDescription = null) },
-                        label = { Text("Vault") },
-                        colors = navItemColors()
-                    )
-                    NavigationBarItem(
-                        selected = state.currentTab == VaultTab.ADD,
-                        onClick = { viewModel.startAddAccount() },
-                        icon = { Icon(Icons.Rounded.AddCircle, contentDescription = null) },
-                        label = { Text("Add") },
-                        colors = navItemColors()
-                    )
-                    NavigationBarItem(
-                        selected = state.currentTab == VaultTab.BACKUP,
-                        onClick = { viewModel.selectTab(VaultTab.BACKUP) },
-                        icon = { Icon(Icons.Rounded.CloudDone, contentDescription = null) },
-                        label = { Text("Backup") },
-                        colors = navItemColors()
-                    )
-                    NavigationBarItem(
-                        selected = state.currentTab == VaultTab.PROFILE,
-                        onClick = { viewModel.selectTab(VaultTab.PROFILE) },
-                        icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                        label = { Text("Profile") },
-                        colors = navItemColors()
-                    )
-                }
+            if (authStage == "main" && state.selectedAccount == null) {
+                VaultCompactBottomBar(
+                    currentTab = state.currentTab,
+                    onSelectVault = { viewModel.selectTab(VaultTab.HOME) },
+                    onSelectAdd = { viewModel.startAddAccount() },
+                    onSelectBackup = { viewModel.selectTab(VaultTab.BACKUP) },
+                    onSelectProfile = { viewModel.selectTab(VaultTab.PROFILE) }
+                )
             }
         }
     ) { innerPadding ->
@@ -188,25 +192,21 @@ private fun OneVaultRoot(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .statusBarsPadding()
         ) {
-            AnimatedContent(
-                targetState = routeKey,
-                transitionSpec = {
-                    (fadeIn(tween(260)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260)))
-                        .togetherWith(fadeOut(tween(180)))
-                },
-                label = "vaultNavigation"
-            ) { key ->
-                when {
-                    key == "setup" -> SetupVaultScreen(
+            Crossfade(
+                targetState = authStage,
+                animationSpec = tween(140),
+                label = "authStageFade"
+            ) { stage ->
+                when (stage) {
+                    "setup" -> SetupVaultScreen(
                         isBusy = state.isBusy,
                         onRequestOtp = viewModel::requestOtp,
                         onSetupComplete = viewModel::setupVaultWithOtp,
                         onLoginExisting = viewModel::loginExistingWithOtp
                     )
 
-                    key == "lock" -> LockVaultScreen(
+                    "lock" -> LockVaultScreen(
                         mainGmail = state.meta.mainGmail,
                         biometricEnabled = state.meta.biometricEnabled,
                         pinError = state.pinError,
@@ -217,68 +217,70 @@ private fun OneVaultRoot(
                         onSwitchAccount = viewModel::switchVaultAccount
                     )
 
-                    key.startsWith("detail_") && state.selectedAccount != null -> {
-                        val acc = state.selectedAccount!!
-                        AccountDetailScreen(
-                            account = acc,
-                            clipboardSecondsLeft = state.clipboardSecondsLeft,
-                            onBack = viewModel::closeAccountDetail,
-                            onEditFull = { viewModel.startEditAccount(acc.id) },
-                            onDelete = { viewModel.deleteAccount(acc.id) },
-                            onCopy = { label, value, sensitive ->
-                                viewModel.copyToClipboard(label, value, sensitive)
-                            },
-                            onQuickUpdatePassword = { newPass ->
-                                viewModel.quickUpdatePassword(acc.id, newPass)
-                            },
-                            onRemoveHistoryEntry = { idx, histId ->
-                                viewModel.removeHistoryEntry(acc.id, idx, histId)
-                            }
-                        )
+                    else -> {
+                        val selectedAcc = state.selectedAccount
+                        when {
+                            selectedAcc != null -> AccountDetailScreen(
+                                account = selectedAcc,
+                                clipboardSecondsLeft = state.clipboardSecondsLeft,
+                                onBack = viewModel::closeAccountDetail,
+                                onEditFull = { viewModel.startEditAccount(selectedAcc.id) },
+                                onDelete = { viewModel.deleteAccount(selectedAcc.id) },
+                                onCopy = { label, value, sensitive ->
+                                    viewModel.copyToClipboard(label, value, sensitive)
+                                },
+                                onQuickUpdatePassword = { newPass ->
+                                    viewModel.quickUpdatePassword(selectedAcc.id, newPass)
+                                },
+                                onRemoveHistoryEntry = { idx, histId ->
+                                    viewModel.removeHistoryEntry(selectedAcc.id, idx, histId)
+                                }
+                            )
+
+                            state.currentTab == VaultTab.ADD -> AddEditAccountScreen(
+                                mainGmail = state.meta.mainGmail,
+                                knownGmails = state.distinctGmails,
+                                editingAccount = state.editingAccount,
+                                onSave = viewModel::saveAccount,
+                                onCancel = { viewModel.selectTab(VaultTab.HOME) }
+                            )
+
+                            state.currentTab == VaultTab.PROFILE -> ProfileSettingsScreen(
+                                meta = state.meta,
+                                accountCount = state.accounts.size,
+                                onToggleBiometric = viewModel::toggleBiometric,
+                                onTestFingerprint = onTestBiometric,
+                                onChangeMasterPin = viewModel::changeMasterPin,
+                                onLockVault = viewModel::lockVault,
+                                onSwitchAccount = viewModel::switchVaultAccount,
+                                onDeleteVaultAccount = viewModel::deleteVaultAccount
+                            )
+
+                            state.currentTab == VaultTab.BACKUP -> BackupSyncScreen(
+                                meta = state.meta,
+                                accountCount = state.accounts.size,
+                                onExportBackupJson = viewModel::exportEncryptedBackupJson,
+                                onImportBackupJson = viewModel::importEncryptedBackupJson,
+                                onTestBackendConnection = viewModel::testBackendConnection,
+                                onUpdateSecurityPreferences = viewModel::updateSecurityPreferences,
+                                onShowMessage = viewModel::showToast
+                            )
+
+                            else -> VaultHomeScreen(
+                                state = state,
+                                onSearchChange = viewModel::setSearchQuery,
+                                onGmailFilterClick = viewModel::setGmailFilter,
+                                onCategoryFilterClick = viewModel::setCategoryFilter,
+                                onToggleStaleOnly = viewModel::toggleStaleOnlyFilter,
+                                onOpenAccount = viewModel::openAccount,
+                                onQuickUpdatePassword = viewModel::quickUpdatePassword,
+                                onRemoveAccount = viewModel::deleteAccount,
+                                onAddClick = viewModel::startAddAccount,
+                                onLockClick = viewModel::lockVault,
+                                onOpenProfile = { viewModel.selectTab(VaultTab.PROFILE) }
+                            )
+                        }
                     }
-
-                    state.currentTab == VaultTab.ADD -> AddEditAccountScreen(
-                        mainGmail = state.meta.mainGmail,
-                        knownGmails = state.distinctGmails,
-                        editingAccount = state.editingAccount,
-                        onSave = viewModel::saveAccount,
-                        onCancel = { viewModel.selectTab(VaultTab.HOME) }
-                    )
-
-                    state.currentTab == VaultTab.PROFILE -> ProfileSettingsScreen(
-                        meta = state.meta,
-                        accountCount = state.accounts.size,
-                        onToggleBiometric = viewModel::toggleBiometric,
-                        onTestFingerprint = onTestBiometric,
-                        onChangeMasterPin = viewModel::changeMasterPin,
-                        onLockVault = viewModel::lockVault,
-                        onSwitchAccount = viewModel::switchVaultAccount,
-                        onDeleteVaultAccount = viewModel::deleteVaultAccount
-                    )
-
-                    state.currentTab == VaultTab.BACKUP -> BackupSyncScreen(
-                        meta = state.meta,
-                        accountCount = state.accounts.size,
-                        onExportBackupJson = viewModel::exportEncryptedBackupJson,
-                        onImportBackupJson = viewModel::importEncryptedBackupJson,
-                        onTestBackendConnection = viewModel::testBackendConnection,
-                        onUpdateSecurityPreferences = viewModel::updateSecurityPreferences,
-                        onShowMessage = viewModel::showToast
-                    )
-
-                    else -> VaultHomeScreen(
-                        state = state,
-                        onSearchChange = viewModel::setSearchQuery,
-                        onGmailFilterClick = viewModel::setGmailFilter,
-                        onCategoryFilterClick = viewModel::setCategoryFilter,
-                        onToggleStaleOnly = viewModel::toggleStaleOnlyFilter,
-                        onOpenAccount = viewModel::openAccount,
-                        onQuickUpdatePassword = viewModel::quickUpdatePassword,
-                        onRemoveAccount = viewModel::deleteAccount,
-                        onAddClick = viewModel::startAddAccount,
-                        onLockClick = viewModel::lockVault,
-                        onOpenProfile = { viewModel.selectTab(VaultTab.PROFILE) }
-                    )
                 }
             }
 
@@ -291,10 +293,98 @@ private fun OneVaultRoot(
 }
 
 @Composable
-private fun navItemColors() = NavigationBarItemDefaults.colors(
-    selectedIconColor = VaultColors.EmeraldPrimary,
-    selectedTextColor = VaultColors.EmeraldPrimary,
-    indicatorColor = VaultColors.EmeraldPrimary.copy(alpha = 0.16f),
-    unselectedIconColor = VaultColors.TextMuted,
-    unselectedTextColor = VaultColors.TextMuted
-)
+private fun VaultCompactBottomBar(
+    currentTab: VaultTab,
+    onSelectVault: () -> Unit,
+    onSelectAdd: () -> Unit,
+    onSelectBackup: () -> Unit,
+    onSelectProfile: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(VaultColors.SurfaceDark)
+            .navigationBarsPadding()
+    ) {
+        HorizontalDivider(color = VaultColors.CardBorder, thickness = 1.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CompactNavItem(
+                label = "Vault",
+                icon = Icons.Rounded.Shield,
+                selected = currentTab == VaultTab.HOME,
+                onClick = onSelectVault,
+                modifier = Modifier.weight(1f)
+            )
+            CompactNavItem(
+                label = "Add",
+                icon = Icons.Rounded.AddCircle,
+                selected = currentTab == VaultTab.ADD,
+                onClick = onSelectAdd,
+                modifier = Modifier.weight(1f)
+            )
+            CompactNavItem(
+                label = "Backup",
+                icon = Icons.Rounded.CloudDone,
+                selected = currentTab == VaultTab.BACKUP,
+                onClick = onSelectBackup,
+                modifier = Modifier.weight(1f)
+            )
+            CompactNavItem(
+                label = "Profile",
+                icon = Icons.Rounded.Person,
+                selected = currentTab == VaultTab.PROFILE,
+                onClick = onSelectProfile,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tint = if (selected) VaultColors.EmeraldPrimary else VaultColors.TextMuted
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = modifier
+            .padding(horizontal = 4.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) VaultColors.EmeraldPrimary.copy(alpha = 0.14f) else VaultColors.SurfaceDark)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                color = tint,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}

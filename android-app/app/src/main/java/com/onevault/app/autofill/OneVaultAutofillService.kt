@@ -1,5 +1,7 @@
 package com.onevault.app.autofill
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -16,10 +18,16 @@ import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
 import android.widget.RemoteViews
 import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import com.onevault.app.MainActivity
 import com.onevault.app.R
 import com.onevault.app.data.VaultDomain
 import com.onevault.app.data.local.VaultStorage
+import com.onevault.app.data.model.PasswordHistoryEntry
 import com.onevault.app.data.model.VaultAccount
+import com.onevault.app.data.remote.AccountUpsertDto
+import com.onevault.app.data.remote.LoginRequestDto
+import com.onevault.app.data.remote.VaultApiClient
 import com.onevault.app.security.CryptoManager
 import com.onevault.app.security.KeystoreHelper
 
@@ -30,13 +38,13 @@ class OneVaultAutofillService : AutofillService() {
         cancellationSignal: CancellationSignal,
         callback: FillCallback
     ) {
-        val structure = request.fillContexts.lastOrNull()?.structure
-        if (structure == null) {
+        val structures = request.fillContexts.mapNotNull { it.structure }
+        if (structures.isEmpty()) {
             callback.onSuccess(null)
             return
         }
 
-        val parsed = AutofillStructureParser.parse(structure)
+        val parsed = AutofillStructureParser.parseAll(structures)
         if (!parsed.hasAnyField) {
             callback.onSuccess(null)
             return
@@ -45,7 +53,7 @@ class OneVaultAutofillService : AutofillService() {
         val appLabel = AutofillMatcher.resolveAppName(parsed.packageName, parsed.webDomain)
         val responseBuilder = FillResponse.Builder()
 
-        // Always attach SaveInfo so Android shows "Save to OneVault?" when the user creates/updates an account
+        // Always attach SaveInfo with FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE so apps like Instagram trigger Save popup
         val requiredIds = listOfNotNull(parsed.passwordId ?: parsed.usernameId).toTypedArray()
         if (requiredIds.isNotEmpty()) {
             var saveType = 0
@@ -54,13 +62,14 @@ class OneVaultAutofillService : AutofillService() {
             if (saveType == 0) saveType = SaveInfo.SAVE_DATA_TYPE_GENERIC
 
             val saveInfoBuilder = SaveInfo.Builder(saveType, requiredIds)
+                .setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
             if (parsed.passwordId != null && parsed.usernameId != null) {
                 saveInfoBuilder.setOptionalIds(arrayOf(parsed.usernameId))
             }
             responseBuilder.setSaveInfo(saveInfoBuilder.build())
         }
 
-        // If user has a vault set up, offer an unlock chip for filling saved credentials
+        // Offer OneVault unlock suggestion chip for saved credentials
         val storage = VaultStorage(applicationContext)
         if (storage.hasVault()) {
             val presentation = RemoteViews(packageName, R.layout.autofill_suggestion_item).apply {
@@ -88,13 +97,13 @@ class OneVaultAutofillService : AutofillService() {
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        val structure = request.fillContexts.lastOrNull()?.structure
-        if (structure == null) {
+        val structures = request.fillContexts.mapNotNull { it.structure }
+        if (structures.isEmpty()) {
             callback.onSuccess()
             return
         }
 
-        val parsed = AutofillStructureParser.parse(structure)
+        val parsed = AutofillStructureParser.parseAll(structures)
         if (!parsed.hasSaveableCredentials) {
             callback.onSuccess()
             return
@@ -104,6 +113,7 @@ class OneVaultAutofillService : AutofillService() {
         val category = AutofillMatcher.resolveCategory(parsed.packageName, parsed.webDomain)
         val storage = VaultStorage(applicationContext)
         val envelope = storage.loadEnvelope()
+        val meta = storage.loadMeta()
         val wrappedPin = KeystoreHelper.readPinAfterBiometric(applicationContext)
 
         if (envelope != null && wrappedPin != null) {
@@ -131,12 +141,50 @@ class OneVaultAutofillService : AutofillService() {
 
                 val updatedPayload = VaultDomain.upsertAccount(payload, incoming)
                 storage.saveEnvelope(CryptoManager.encryptVault(updatedPayload, wrappedPin))
+                incoming to (existing != null)
             }
 
             if (saved.isSuccess) {
-                Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(applicationContext, "Saved $appName to OneVault!", Toast.LENGTH_SHORT).show()
+                val (savedAccount, isEdit) = saved.getOrThrow()
+                // Also sync to EC2 cloud in background if device trust token is present
+                if (meta.deviceTrustToken.isNotBlank() && meta.saltBase64.isNotBlank() && meta.mainGmail.isNotBlank()) {
+                    Thread {
+                        runCatching {
+                            val verifier = CryptoManager.deriveAuthVerifier(wrappedPin, meta.mainGmail, meta.saltBase64)
+                            val auth = VaultApiClient.login(
+                                meta.backendBaseUrl,
+                                LoginRequestDto(
+                                    mainGmail = meta.mainGmail,
+                                    authVerifier = verifier,
+                                    deviceTrustToken = meta.deviceTrustToken
+                                )
+                            )
+                            val key = CryptoManager.deriveKey(wrappedPin, meta.mainGmail, auth.saltBase64)
+                            val (encPass, passIv) = CryptoManager.encryptFieldWithKey(savedAccount.password, key)
+                            val (encNotes, notesIv) = CryptoManager.encryptFieldWithKey(savedAccount.notes, key)
+                            val dto = AccountUpsertDto(
+                                id = savedAccount.id,
+                                appName = savedAccount.appName,
+                                category = savedAccount.category.label,
+                                gmail = savedAccount.gmail,
+                                username = savedAccount.username,
+                                encryptedPassword = encPass,
+                                passwordIv = passIv,
+                                encryptedNotes = encNotes,
+                                notesIv = notesIv,
+                                createdAtMs = savedAccount.createdAtMillis,
+                                updatedAtMs = savedAccount.updatedAtMillis
+                            )
+                            if (isEdit) {
+                                VaultApiClient.updateAccount(meta.backendBaseUrl, auth.accessToken, savedAccount.id, dto)
+                            } else {
+                                VaultApiClient.createAccount(meta.backendBaseUrl, auth.accessToken, dto)
+                            }
+                        }
+                    }.start()
                 }
+
+                showSavedConfirmation(appName, savedAccount.gmail)
                 callback.onSuccess()
                 return
             }
@@ -155,7 +203,40 @@ class OneVaultAutofillService : AutofillService() {
             val pendingIntent = PendingIntent.getActivity(this, 1002, saveIntent, flags)
             callback.onSuccess(pendingIntent.intentSender)
         } else {
-            callback.onFailure("Open OneVault and enable Fingerprint Unlock for automatic saving.")
+            callback.onFailure("Open OneVault once to activate auto-save.")
+        }
+    }
+
+    private fun showSavedConfirmation(appName: String, gmail: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(applicationContext, "Saved $appName to OneVault!", Toast.LENGTH_LONG).show()
+        }
+        runCatching {
+            val mgr = getSystemService(NotificationManager::class.java) ?: return
+            val channelId = "onevault_autofill_save"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    channelId,
+                    "OneVault Auto-Save",
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+                mgr.createNotificationChannel(ch)
+            }
+            val openIntent = PendingIntent.getActivity(
+                this,
+                2001,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("Saved to OneVault")
+                .setContentText("$appName ($gmail) encrypted & saved.")
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(openIntent)
+                .build()
+            mgr.notify((System.currentTimeMillis() % 10000).toInt(), notif)
         }
     }
 }

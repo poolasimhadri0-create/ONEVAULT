@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
@@ -244,8 +246,8 @@ fun VaultHomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 16.dp, end = 16.dp, top = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -384,23 +386,62 @@ fun VaultHomeScreen(
                 }
             }
 
-            OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text("Search Instagram, Gmail, Bank, Username...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    AnimatedVisibility(visible = state.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+            // Compact 42dp Search Bar
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = VaultColors.CardSurface,
+                border = BorderStroke(1.dp, VaultColors.CardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = VaultColors.TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (state.searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search apps, Gmail, bank...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = VaultColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = state.searchQuery,
+                            onValueChange = onSearchChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = VaultColors.TextPrimary),
+                            cursorBrush = SolidColor(VaultColors.EmeraldPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                tint = VaultColors.TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = vaultTextFieldColors(),
-                modifier = Modifier.fillMaxWidth()
-            )
+                }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -496,14 +537,14 @@ fun VaultHomeScreen(
                 }
             }
 
-            // ONLY the All Saved Accounts list scrolls
+            // ONLY the All Saved Accounts list scrolls (smooth 60fps without per-frame layout jitter)
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 88.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(bottom = 84.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (state.filteredAccounts.isEmpty()) {
                     item {
@@ -514,7 +555,7 @@ fun VaultHomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(28.dp),
+                                modifier = Modifier.padding(24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text("No accounts yet", style = MaterialTheme.typography.titleMedium)
@@ -528,24 +569,8 @@ fun VaultHomeScreen(
                     }
                 } else {
                     items(state.filteredAccounts, key = { it.id }) { account ->
-                        val density = LocalDensity.current.density
                         AccountVaultRow(
                             account = account,
-                            modifier = Modifier.graphicsLayer {
-                                val layoutInfo = listState.layoutInfo
-                                val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == account.id }
-                                if (itemInfo != null && layoutInfo.viewportSize.height > 0) {
-                                    val viewportCenter = layoutInfo.viewportSize.height / 2f
-                                    val itemCenter = itemInfo.offset + itemInfo.size / 2f
-                                    val norm = ((itemCenter - viewportCenter) / (viewportCenter * 1.15f)).coerceIn(-1f, 1f)
-                                    val absNorm = kotlin.math.abs(norm)
-                                    cameraDistance = 12f * density
-                                    rotationX = -norm * 6f
-                                    scaleX = 1f - absNorm * 0.05f
-                                    scaleY = 1f - absNorm * 0.05f
-                                    alpha = 1f - absNorm * 0.22f
-                                }
-                            },
                             onClick = { onOpenAccount(account.id) },
                             onUpdatePasswordClick = {
                                 quickNewPass = account.password

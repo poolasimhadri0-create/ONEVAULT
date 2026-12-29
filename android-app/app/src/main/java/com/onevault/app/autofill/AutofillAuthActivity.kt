@@ -58,6 +58,9 @@ import com.onevault.app.R
 import com.onevault.app.data.VaultDomain
 import com.onevault.app.data.local.VaultStorage
 import com.onevault.app.data.model.VaultAccount
+import com.onevault.app.data.remote.AccountUpsertDto
+import com.onevault.app.data.remote.LoginRequestDto
+import com.onevault.app.data.remote.VaultApiClient
 import com.onevault.app.security.CryptoManager
 import com.onevault.app.security.KeystoreHelper
 import com.onevault.app.ui.screens.vaultTextFieldColors
@@ -128,7 +131,42 @@ class AutofillAuthActivity : FragmentActivity() {
                                 )
                                 val updated = VaultDomain.upsertAccount(payload, incoming)
                                 storage.saveEnvelope(CryptoManager.encryptVault(updated, pin))
-                                Toast.makeText(applicationContext, "Saved $appLabel to OneVault!", Toast.LENGTH_SHORT).show()
+                                if (meta.deviceTrustToken.isNotBlank() && meta.saltBase64.isNotBlank() && meta.mainGmail.isNotBlank()) {
+                                    Thread {
+                                        runCatching {
+                                            val verifier = CryptoManager.deriveAuthVerifier(pin, meta.mainGmail, meta.saltBase64)
+                                            val auth = VaultApiClient.login(
+                                                meta.backendBaseUrl,
+                                                LoginRequestDto(
+                                                    mainGmail = meta.mainGmail,
+                                                    authVerifier = verifier,
+                                                    deviceTrustToken = meta.deviceTrustToken
+                                                )
+                                            )
+                                            val key = CryptoManager.deriveKey(pin, meta.mainGmail, auth.saltBase64)
+                                            val (encPass, passIv) = CryptoManager.encryptFieldWithKey(incoming.password, key)
+                                            val (encNotes, notesIv) = CryptoManager.encryptFieldWithKey(incoming.notes, key)
+                                            VaultApiClient.createAccount(
+                                                meta.backendBaseUrl,
+                                                auth.accessToken,
+                                                AccountUpsertDto(
+                                                    id = incoming.id,
+                                                    appName = incoming.appName,
+                                                    category = incoming.category.label,
+                                                    gmail = incoming.gmail,
+                                                    username = incoming.username,
+                                                    encryptedPassword = encPass,
+                                                    passwordIv = passIv,
+                                                    encryptedNotes = encNotes,
+                                                    notesIv = notesIv,
+                                                    createdAtMs = incoming.createdAtMillis,
+                                                    updatedAtMs = incoming.updatedAtMillis
+                                                )
+                                            )
+                                        }
+                                    }.start()
+                                }
+                                Toast.makeText(applicationContext, "Saved $appLabel to OneVault!", Toast.LENGTH_LONG).show()
                                 setResult(Activity.RESULT_OK)
                                 finish()
                             } else {
