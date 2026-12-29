@@ -1,0 +1,582 @@
+package com.onevault.app.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.onevault.app.autofill.AutofillMatcher
+import com.onevault.app.data.model.AccountCategory
+import com.onevault.app.data.model.VaultAccount
+import com.onevault.app.ui.VaultUiState
+import com.onevault.app.ui.components.Vault3DHeroSummaryCard
+import com.onevault.app.ui.components.categoryAccent
+import com.onevault.app.ui.components.categoryIcon
+import com.onevault.app.ui.theme.VaultColors
+
+@Composable
+fun VaultHomeScreen(
+    state: VaultUiState,
+    onSearchChange: (String) -> Unit,
+    onGmailFilterClick: (String?) -> Unit,
+    onCategoryFilterClick: (AccountCategory?) -> Unit,
+    onToggleStaleOnly: () -> Unit,
+    onOpenAccount: (String) -> Unit,
+    onAddClick: () -> Unit,
+    onLockClick: () -> Unit,
+    onOpenProfile: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var autofillEnabled by remember {
+        mutableStateOf(AutofillMatcher.isAutofillEnabled(context))
+    }
+    var gmailPickerOpen by remember { mutableStateOf(false) }
+    var showCategories by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    if (gmailPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { gmailPickerOpen = false },
+            containerColor = VaultColors.SurfaceDark,
+            title = { Text("Select Gmail (${state.distinctGmails.size})") },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.height(320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.distinctGmails.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No Gmails saved yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = VaultColors.TextMuted
+                            )
+                        }
+                    } else {
+                        items(state.distinctGmails) { gmail ->
+                            val linked = state.accounts.filter { it.gmail.equals(gmail, ignoreCase = true) }
+                            Surface(
+                                onClick = {
+                                    onGmailFilterClick(gmail)
+                                    gmailPickerOpen = false
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = VaultColors.CardSurface,
+                                border = BorderStroke(1.dp, VaultColors.CardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(gmail, style = MaterialTheme.typography.titleMedium, color = VaultColors.EmeraldPrimary)
+                                    Text(
+                                        text = "${linked.size} accounts (${linked.joinToString(", ") { it.appName }})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { gmailPickerOpen = false }) {
+                    Text("Close", color = VaultColors.EmeraldPrimary)
+                }
+            }
+        )
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                autofillEnabled = AutofillMatcher.isAutofillEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VaultColors.ObsidianBg)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("OneVault", style = MaterialTheme.typography.headlineMedium)
+                    Text(
+                        text = "No more Forgot Password • All Gmails safe",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        onClick = onOpenProfile,
+                        shape = RoundedCornerShape(14.dp),
+                        color = VaultColors.CardSurface,
+                        border = BorderStroke(1.dp, VaultColors.CardBorder)
+                    ) {
+                        Box(modifier = Modifier.padding(8.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = "Profile Settings",
+                                tint = VaultColors.EmeraldPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onLockClick,
+                        shape = RoundedCornerShape(14.dp),
+                        color = VaultColors.CardSurface,
+                        border = BorderStroke(1.dp, VaultColors.CardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "Lock Vault",
+                                tint = VaultColors.EmeraldPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Lock", style = MaterialTheme.typography.labelMedium, color = VaultColors.TextPrimary)
+                        }
+                    }
+                }
+            }
+
+            Vault3DHeroSummaryCard(
+                mainGmail = state.meta.mainGmail,
+                totalAccounts = state.accounts.size,
+                gmailCount = state.distinctGmails.size,
+                staleCount = state.staleCount,
+                onClickAccounts = {
+                    onSearchChange("")
+                    if (state.selectedGmailFilter != null) onGmailFilterClick(null)
+                    if (state.selectedCategoryFilter != null) onCategoryFilterClick(null)
+                    if (state.staleOnlyFilter) onToggleStaleOnly()
+                    scope.launch { listState.animateScrollToItem(0) }
+                },
+                onClickGmails = { gmailPickerOpen = true },
+                onClickStale = {
+                    if (!state.staleOnlyFilter) onToggleStaleOnly()
+                    scope.launch { listState.animateScrollToItem(0) }
+                }
+            )
+
+            if (!autofillEnabled) {
+                Surface(
+                    onClick = { AutofillMatcher.openAutofillSettings(context) },
+                    shape = RoundedCornerShape(18.dp),
+                    color = VaultColors.EmeraldPrimary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, VaultColors.EmeraldPrimary.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = VaultColors.EmeraldPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Enable Auto-Save to OneVault",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = VaultColors.EmeraldPrimary
+                            )
+                            Text(
+                                text = "Get a 'Save to OneVault?' prompt whenever you create an account.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = VaultColors.TextPrimary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = VaultColors.EmeraldPrimary
+                        )
+                    }
+                }
+            }
+
+            if (state.reusedCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = VaultColors.WarningAmber.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, VaultColors.WarningAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = VaultColors.WarningAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${state.reusedCount} accounts share the same password — consider using unique passwords.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VaultColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = state.searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Search Instagram, Gmail, Bank, Username...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    AnimatedVisibility(visible = state.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = vaultTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = state.selectedGmailFilter == null &&
+                            state.selectedCategoryFilter == null &&
+                            !state.staleOnlyFilter &&
+                            state.searchQuery.isBlank(),
+                        onClick = {
+                            onSearchChange("")
+                            if (state.staleOnlyFilter) onToggleStaleOnly()
+                            if (state.selectedGmailFilter != null) onGmailFilterClick(null)
+                            if (state.selectedCategoryFilter != null) onCategoryFilterClick(null)
+                        },
+                        label = { Text("All (${state.accounts.size})") },
+                        colors = vaultChipColors()
+                    )
+
+                    FilterChip(
+                        selected = state.staleOnlyFilter,
+                        onClick = onToggleStaleOnly,
+                        label = { Text("30+ Days (${state.staleCount})") },
+                        colors = vaultChipColors()
+                    )
+
+                    FilterChip(
+                        selected = state.selectedCategoryFilter != null || showCategories,
+                        onClick = { showCategories = !showCategories },
+                        label = {
+                            Text(state.selectedCategoryFilter?.let { "Category: ${it.label}" } ?: "Categories ▾")
+                        },
+                        colors = vaultChipColors()
+                    )
+
+                    state.distinctGmails.forEach { gmail ->
+                        FilterChip(
+                            selected = state.selectedGmailFilter.equals(gmail, ignoreCase = true),
+                            onClick = { onGmailFilterClick(gmail) },
+                            label = { Text(gmail.substringBefore("@")) },
+                            colors = vaultChipColors()
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showCategories) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AccountCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = state.selectedCategoryFilter == cat,
+                                onClick = { onCategoryFilterClick(cat) },
+                                label = { Text(cat.label) },
+                                colors = vaultChipColors()
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = state.selectedGmailFilter?.let { "$it (${state.filteredAccounts.size})" }
+                        ?: "ALL SAVED ACCOUNTS (${state.filteredAccounts.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (state.selectedGmailFilter != null ||
+                    state.selectedCategoryFilter != null ||
+                    state.staleOnlyFilter ||
+                    state.searchQuery.isNotBlank()
+                ) {
+                    TextButton(onClick = {
+                        onSearchChange("")
+                        if (state.staleOnlyFilter) onToggleStaleOnly()
+                        if (state.selectedGmailFilter != null) onGmailFilterClick(null)
+                        if (state.selectedCategoryFilter != null) onCategoryFilterClick(null)
+                    }) {
+                        Text("Show All (${state.accounts.size})", color = VaultColors.EmeraldPrimary)
+                    }
+                }
+            }
+
+            // ONLY the All Saved Accounts list scrolls
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (state.filteredAccounts.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = VaultColors.CardSurface,
+                            border = BorderStroke(1.dp, VaultColors.CardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("No accounts yet", style = MaterialTheme.typography.titleMedium)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Tap the + button below to save your Gmail, social, and banking logins.",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(state.filteredAccounts, key = { it.id }) { account ->
+                        val density = LocalDensity.current.density
+                        AccountVaultRow(
+                            account = account,
+                            modifier = Modifier.graphicsLayer {
+                                val layoutInfo = listState.layoutInfo
+                                val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == account.id }
+                                if (itemInfo != null && layoutInfo.viewportSize.height > 0) {
+                                    val viewportCenter = layoutInfo.viewportSize.height / 2f
+                                    val itemCenter = itemInfo.offset + itemInfo.size / 2f
+                                    val norm = ((itemCenter - viewportCenter) / (viewportCenter * 1.15f)).coerceIn(-1f, 1f)
+                                    val absNorm = kotlin.math.abs(norm)
+                                    cameraDistance = 12f * density
+                                    rotationX = -norm * 6f
+                                    scaleX = 1f - absNorm * 0.05f
+                                    scaleY = 1f - absNorm * 0.05f
+                                    alpha = 1f - absNorm * 0.22f
+                                }
+                            },
+                            onClick = { onOpenAccount(account.id) }
+                        )
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = onAddClick,
+            containerColor = VaultColors.EmeraldPrimary,
+            contentColor = VaultColors.EmeraldDark,
+            shape = CircleShape,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(18.dp)
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = "Add Account")
+        }
+    }
+}
+
+@Composable
+private fun AccountVaultRow(
+    account: VaultAccount,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val accent = categoryAccent(account.category)
+    val days = account.daysSinceUpdate()
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = VaultColors.CardSurface,
+        border = BorderStroke(1.dp, VaultColors.CardBorder),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = categoryIcon(account.category),
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = account.appName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (account.isStale()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = VaultColors.WarningAmber.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = "${days}d",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = VaultColors.WarningAmber,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = account.category.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Open",
+                tint = VaultColors.TextMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun vaultChipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = VaultColors.CardSurface,
+    labelColor = VaultColors.TextMuted,
+    selectedContainerColor = VaultColors.EmeraldPrimary.copy(alpha = 0.2f),
+    selectedLabelColor = VaultColors.EmeraldPrimary
+)

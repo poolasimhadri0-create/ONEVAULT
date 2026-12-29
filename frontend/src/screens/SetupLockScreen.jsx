@@ -1,0 +1,653 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Delete,
+  Fingerprint,
+  KeyRound,
+  LogIn,
+  Mail,
+  MessageSquare,
+  Phone,
+  RefreshCw,
+  ShieldCheck
+} from 'lucide-react';
+import { Vault3DShieldOrb } from '../components/Vault3D';
+import { checkBiometricAvailability } from '../security/biometricWebAuthn';
+
+function formatCountdown(seconds) {
+  const s = Math.max(0, seconds);
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+export function SetupVaultScreen({
+  isBusy,
+  onRequestOtp,
+  onSetupComplete,
+  onLoginExisting
+}) {
+  const [mode, setMode] = useState('create'); // 'create' | 'login'
+  const [otpChannel, setOtpChannel] = useState('sms'); // 'sms' | 'email'
+  const [step, setStep] = useState('credentials'); // 'credentials' | 'otp'
+  const [mainGmail, setMainGmail] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [pin, setPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [enableFingerprint, setEnableFingerprint] = useState(true);
+  const [bioAvailable, setBioAvailable] = useState(false);
+  const [bioReason, setBioReason] = useState('');
+
+  const [otpChallenge, setOtpChallenge] = useState(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    checkBiometricAvailability().then((res) => {
+      setBioAvailable(res.supported);
+      setBioReason(res.reason);
+      if (!res.supported) setEnableFingerprint(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (step !== 'otp') return undefined;
+    const timer = setInterval(() => {
+      setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
+      setResendCooldown((c) => (c > 0 ? c - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [step]);
+
+  const resetToCredentials = (nextMode = mode, nextChannel = otpChannel) => {
+    setMode(nextMode);
+    setOtpChannel(nextChannel);
+    setStep('credentials');
+    setOtpChallenge(null);
+    setOtpCode('');
+    setError('');
+  };
+
+  const requestChannelOtp = async () => {
+    const needEmailInput = mode === 'create' || otpChannel === 'email';
+    const needPhoneInput = otpChannel === 'sms';
+
+    if (needEmailInput && (!mainGmail.includes('@') || !mainGmail.includes('.'))) {
+      setError('Please enter a valid Gmail address.');
+      return;
+    }
+    if (needPhoneInput && phoneNumber.replace(/\D/g, '').length < 10) {
+      setError('Please enter a valid 10-digit mobile number for SMS OTP.');
+      return;
+    }
+    if (pin.length < 4) {
+      setError('Master PIN must be at least 4 digits.');
+      return;
+    }
+    if (mode === 'create' && pin !== confirmPin) {
+      setError('PINs do not match.');
+      return;
+    }
+
+    setError('');
+    const result = await onRequestOtp({
+      purpose: mode === 'create' ? 'setup' : 'login',
+      channel: otpChannel,
+      mainGmail: needEmailInput ? mainGmail : '',
+      phoneNumber: needPhoneInput ? phoneNumber : '',
+      pin
+    });
+
+    if (result?.error) {
+      setError(result.error);
+      return;
+    }
+
+    setOtpChallenge(result.challenge);
+    setOtpCode('');
+    setSecondsLeft(result.challenge.expires_in_seconds || 300);
+    setResendCooldown(15);
+    setStep('otp');
+  };
+
+  const handleCredentialsSubmit = async (e) => {
+    e.preventDefault();
+    await requestChannelOtp();
+  };
+
+  const handleVerifyOtpSubmit = async (e) => {
+    e.preventDefault();
+    if (otpCode.length !== 6) {
+      setError('Please enter the 6-digit OTP.');
+      return;
+    }
+    if (!otpChallenge?.challenge_id) {
+      setError('OTP session missing. Please request OTP again.');
+      return;
+    }
+    setError('');
+
+    const otpData = {
+      challengeId: otpChallenge.challenge_id,
+      otpCode,
+      resolvedGmail: otpChallenge.main_gmail
+    };
+
+    if (mode === 'login') {
+      const errMsg = await onLoginExisting(
+        otpChallenge.main_gmail || mainGmail,
+        pin,
+        enableFingerprint && bioAvailable,
+        otpData,
+        isSms ? phoneNumber : ''
+      );
+      if (errMsg) setError(errMsg);
+    } else {
+      const errMsg = await onSetupComplete(
+        mainGmail,
+        isSms ? phoneNumber : '',
+        pin,
+        enableFingerprint && bioAvailable,
+        otpData
+      );
+      if (errMsg) setError(errMsg);
+    }
+  };
+
+  const isSms = otpChannel === 'sms';
+
+  return (
+    <div className="h-full overflow-y-auto vault-scroll p-6 space-y-5 animate-vault-enter">
+      <div className="text-center space-y-2 pt-2">
+        <Vault3DShieldOrb
+          isError={Boolean(error)}
+          isUnlocking={isBusy}
+          typingEnergy={step === 'otp' ? otpCode.length : pin.length}
+        />
+        <h1 className="text-2xl font-bold tracking-tight text-[#F3F6FC]">
+          {step === 'otp'
+            ? isSms
+              ? 'Verify Mobile OTP'
+              : 'Verify Email OTP'
+            : 'Welcome to OneVault'}
+        </h1>
+        <p className="text-xs text-[#94A3B8] leading-relaxed max-w-xs mx-auto">
+          {step === 'otp'
+            ? 'One-time verification for initial login. After this, unlock anytime with your 4-digit PIN.'
+            : 'Choose Mobile Number OTP or Email OTP for initial login — after that, use your 4-digit PIN.'}
+        </p>
+      </div>
+
+      {step === 'credentials' ? (
+        <>
+          {/* Mode Switch: Create New vs Login Existing */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#151E32] border border-[#283655]">
+            <button
+              type="button"
+              onClick={() => resetToCredentials('create', otpChannel)}
+              className={`py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                mode === 'create'
+                  ? 'bg-[#2EE59D] text-[#06291C]'
+                  : 'text-[#94A3B8] hover:text-[#F3F6FC]'
+              }`}
+            >
+              New Vault
+            </button>
+            <button
+              type="button"
+              onClick={() => resetToCredentials('login', otpChannel)}
+              className={`py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                mode === 'login'
+                  ? 'bg-[#2EE59D] text-[#06291C]'
+                  : 'text-[#94A3B8] hover:text-[#F3F6FC]'
+              }`}
+            >
+              Existing Login
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleCredentialsSubmit}
+            className="rounded-3xl bg-[#151E32]/90 border border-[#283655] p-5 space-y-3.5 shadow-xl"
+          >
+            {/* Two Separate OTP Login Options */}
+            <div>
+              <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
+                Choose Verification Option
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setOtpChannel('sms'); setError(''); }}
+                  className={`py-2.5 px-3 rounded-2xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    isSms
+                      ? 'bg-[#38BDF8]/18 border-[#38BDF8] text-[#38BDF8]'
+                      : 'bg-[#070B14]/60 border-[#283655] text-[#94A3B8] hover:text-[#F3F6FC]'
+                  }`}
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  Mobile OTP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setOtpChannel('email'); setError(''); }}
+                  className={`py-2.5 px-3 rounded-2xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    !isSms
+                      ? 'bg-[#2EE59D]/18 border-[#2EE59D] text-[#2EE59D]'
+                      : 'bg-[#070B14]/60 border-[#283655] text-[#94A3B8] hover:text-[#F3F6FC]'
+                  }`}
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  Email OTP
+                </button>
+              </div>
+            </div>
+
+            {(mode === 'create' || !isSms) && (
+              <div>
+                <label className="block text-xs font-medium text-[#94A3B8] mb-1">
+                  Your 1 Main Gmail *
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[#2EE59D] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    value={mainGmail}
+                    onChange={(e) => { setMainGmail(e.target.value); setError(''); }}
+                    placeholder="e.g., ravi.personal@gmail.com"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] text-sm text-[#F3F6FC] placeholder:text-[#64748B] focus:outline-none focus:border-[#2EE59D]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {isSms && (
+              <div>
+                <label className="block text-xs font-medium text-[#94A3B8] mb-1">
+                  Mobile Number (SMS OTP) *
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-[#38BDF8] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    value={phoneNumber}
+                    onChange={(e) => { setPhoneNumber(e.target.value); setError(''); }}
+                    placeholder="e.g., 9876543210 or +919876543210"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] text-sm text-[#F3F6FC] placeholder:text-[#64748B] focus:outline-none focus:border-[#38BDF8]"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className={mode === 'create' ? 'grid grid-cols-2 gap-3' : ''}>
+              <div>
+                <label className="block text-xs font-medium text-[#94A3B8] mb-1">Master PIN (4-6) *</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-[#6C8CFF] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={pin}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, '');
+                      setPin(val);
+                      setError('');
+                    }}
+                    placeholder="••••"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] text-sm tracking-widest text-[#F3F6FC] focus:outline-none focus:border-[#2EE59D]"
+                  />
+                </div>
+              </div>
+
+              {mode === 'create' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#94A3B8] mb-1">Confirm PIN *</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={confirmPin}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, '');
+                      setConfirmPin(val);
+                      setError('');
+                    }}
+                    placeholder="••••"
+                    className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] text-sm tracking-widest text-[#F3F6FC] focus:outline-none focus:border-[#2EE59D]"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl bg-[#070B14]/60 border border-[#283655] px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Fingerprint className={`w-5 h-5 shrink-0 ${bioAvailable ? 'text-[#2EE59D]' : 'text-[#64748B]'}`} />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#F3F6FC]">Fingerprint / Biometric Unlock</p>
+                  <p className="text-[11px] text-[#94A3B8] truncate">
+                    {bioAvailable ? 'Windows Hello / Touch ID / Fingerprint ready' : bioReason || 'Unavailable'}
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={!bioAvailable}
+                checked={enableFingerprint && bioAvailable}
+                onChange={(e) => setEnableFingerprint(e.target.checked)}
+                className="rounded accent-[#2EE59D] w-4 h-4 shrink-0"
+              />
+            </div>
+
+            {error && <p className="text-xs text-[#FB7185] font-medium">{error}</p>}
+
+            <button
+              type="submit"
+              disabled={isBusy}
+              className="w-full py-3 rounded-2xl bg-[#2EE59D] hover:bg-[#25cf8d] active:scale-[0.99] transition text-[#06291C] font-bold text-sm flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(46,229,157,0.28)] cursor-pointer"
+            >
+              {mode === 'login' ? <LogIn className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
+              {isBusy
+                ? 'Sending OTP...'
+                : isSms
+                  ? 'Send Mobile SMS OTP'
+                  : 'Send Email OTP'}
+            </button>
+          </form>
+        </>
+      ) : (
+        <form
+          onSubmit={handleVerifyOtpSubmit}
+          className="rounded-3xl bg-[#151E32]/90 border border-[#283655] p-5 space-y-3.5 shadow-xl"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => { setStep('credentials'); setError(''); }}
+              className="inline-flex items-center gap-1 text-xs text-[#94A3B8] hover:text-[#F3F6FC] cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back
+            </button>
+            <span className={`text-xs font-mono font-semibold ${secondsLeft > 30 ? 'text-[#2EE59D]' : 'text-[#FB7185]'}`}>
+              Expires in {formatCountdown(secondsLeft)}
+            </span>
+          </div>
+
+          <div className="rounded-2xl bg-[#070B14]/70 border border-[#283655] p-3 text-xs">
+            {isSms ? (
+              <p className="text-[#94A3B8] truncate">
+                SMS OTP sent to: <span className="text-[#38BDF8] font-medium">{otpChallenge?.masked_phone}</span>
+              </p>
+            ) : (
+              <p className="text-[#94A3B8] truncate">
+                Email OTP sent to: <span className="text-[#2EE59D] font-medium">{otpChallenge?.main_gmail}</span>
+              </p>
+            )}
+          </div>
+
+          {otpChallenge?.dev_otp && (
+            <div className="rounded-2xl bg-[#FBBF24]/10 border border-[#FBBF24]/40 p-3 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#FBBF24]">
+                  {isSms ? 'SMS Dev Preview' : 'Gmail SMTP Not Set — Dev Preview'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOtpCode(otpChallenge.dev_otp)}
+                  className="text-[11px] font-semibold text-[#2EE59D] hover:underline cursor-pointer"
+                >
+                  Auto-fill
+                </button>
+              </div>
+              <p className="text-[#94A3B8] text-[11px]">
+                {isSms
+                  ? 'Add SMS credentials in backend/.env for live SMS.'
+                  : 'Add SMTP_USER & SMTP_APP_PASSWORD in backend/.env to receive OTP in Gmail.'}
+              </p>
+              <div className="font-mono text-[#F3F6FC]">
+                OTP: <b>{otpChallenge.dev_otp}</b>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-[#94A3B8] mb-1">
+              {isSms ? 'Mobile SMS OTP (6 digits) *' : 'Email OTP (6 digits) *'}
+            </label>
+            <div className="relative">
+              {isSms ? (
+                <MessageSquare className="w-4 h-4 text-[#38BDF8] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              ) : (
+                <Mail className="w-4 h-4 text-[#2EE59D] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              )}
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                autoFocus
+                value={otpCode}
+                onChange={(e) => { setOtpCode(e.target.value.replace(/\D/g, '')); setError(''); }}
+                placeholder={isSms ? 'Enter 6-digit SMS OTP' : 'Enter 6-digit Email OTP'}
+                className="w-full pl-10 pr-3.5 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] font-mono text-sm tracking-[0.25em] text-[#F3F6FC] placeholder:tracking-normal placeholder:font-sans placeholder:text-[#64748B] focus:outline-none focus:border-[#2EE59D]"
+              />
+            </div>
+          </div>
+
+          {error && <p className="text-xs text-[#FB7185] font-medium">{error}</p>}
+
+          <button
+            type="submit"
+            disabled={isBusy || secondsLeft === 0}
+            className="w-full py-3 rounded-2xl bg-[#2EE59D] hover:bg-[#25cf8d] disabled:opacity-50 active:scale-[0.99] transition text-[#06291C] font-bold text-sm flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(46,229,157,0.28)] cursor-pointer"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            {isBusy
+              ? 'Verifying OTP...'
+              : mode === 'login'
+                ? 'Verify & Login Vault'
+                : 'Verify & Create Vault'}
+          </button>
+
+          <button
+            type="button"
+            disabled={isBusy || resendCooldown > 0}
+            onClick={requestChannelOtp}
+            className="w-full py-2 rounded-xl border border-[#283655] text-xs font-medium text-[#94A3B8] hover:text-[#F3F6FC] disabled:opacity-45 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP'}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export function LockVaultScreen({
+  mainGmail,
+  pinError,
+  isBusy,
+  fingerprintReady,
+  onUnlockPin,
+  onUnlockFingerprint,
+  onSwitchAccount
+}) {
+  const [pin, setPin] = useState('');
+  const [pressedDigit, setPressedDigit] = useState(null);
+  const keyStateRef = useRef({ pin: '', isBusy: false, onUnlockPin });
+
+  const appendDigit = (d) => {
+    if (isBusy || pin.length >= 6) return;
+    setPressedDigit(d);
+    setTimeout(() => setPressedDigit(null), 140);
+    const next = pin + d;
+    setPin(next);
+    if (next.length === 4) {
+      onUnlockPin(next);
+    }
+  };
+
+  const handleBackspace = () => {
+    setPin((prev) => prev.slice(0, -1));
+  };
+
+  keyStateRef.current = { pin, isBusy, onUnlockPin, appendDigit, handleBackspace };
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const state = keyStateRef.current;
+      if (/^\d$/.test(e.key)) {
+        state.appendDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        state.handleBackspace();
+      } else if (e.key === 'Enter' && state.pin.length >= 4 && !state.isBusy) {
+        state.onUnlockPin(state.pin);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (pinError) {
+      setPin('');
+    }
+  }, [pinError]);
+
+  return (
+    <div className="h-full overflow-y-auto vault-scroll p-6 flex flex-col justify-between animate-vault-enter">
+      <div className="text-center space-y-2 pt-3">
+        <Vault3DShieldOrb
+          isError={Boolean(pinError)}
+          isUnlocking={isBusy}
+          typingEnergy={pin.length}
+        />
+        <h1 className="text-2xl font-bold text-[#F3F6FC]">OneVault Locked</h1>
+        <p className="text-xs font-medium text-[#2EE59D]">{mainGmail}</p>
+      </div>
+
+      <div className="space-y-4 my-4">
+        <p className="text-center text-xs text-[#94A3B8]">
+          Enter your 4–6 digit Master PIN (keyboard or tap)
+        </p>
+
+        <div className={`flex justify-center gap-3.5 perspective-1200 ${pinError ? 'animate-pin-shake' : ''}`}>
+          {[0, 1, 2, 3].map((idx) => {
+            const filled = idx < pin.length;
+            return (
+              <span
+                key={idx}
+                style={{
+                  transform: filled ? 'rotateY(180deg) scale(1.18)' : 'rotateY(0deg) scale(1)'
+                }}
+                className={`w-4 h-4 rounded-full border-2 transition-all duration-300 preserve-3d ${
+                  filled
+                    ? 'bg-[#2EE59D] border-[#2EE59D] shadow-[0_0_16px_rgba(46,229,157,0.85)]'
+                    : pinError
+                      ? 'border-[#FB7185]/80 bg-[#FB7185]/15'
+                      : 'border-[#2EE59D]/50 bg-[#151E32]'
+                }`}
+              />
+            );
+          })}
+          {pin.length > 4 &&
+            Array.from({ length: pin.length - 4 }).map((_, i) => (
+              <span
+                key={`extra-${i}`}
+                className="w-4 h-4 rounded-full bg-[#2EE59D] border-2 border-[#2EE59D] shadow-[0_0_14px_rgba(46,229,157,0.8)] scale-110 transition-transform"
+              />
+            ))}
+        </div>
+
+        <p className="text-center text-xs text-[#FB7185] min-h-4 font-medium">{pinError || ''}</p>
+
+        <div className="grid grid-cols-3 gap-3 max-w-[250px] mx-auto perspective-1200">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => {
+            const isPressed = pressedDigit === digit;
+            return (
+              <button
+                key={digit}
+                type="button"
+                onClick={() => appendDigit(digit)}
+                style={{
+                  transform: isPressed ? 'translateZ(-8px) scale(0.92)' : 'translateZ(0px) scale(1)'
+                }}
+                className={`h-14 rounded-2xl border text-lg font-semibold transition-all duration-150 cursor-pointer ${
+                  isPressed
+                    ? 'bg-[#2EE59D]/20 border-[#2EE59D] text-[#2EE59D] shadow-[0_0_20px_rgba(46,229,157,0.4)]'
+                    : 'bg-[#151E32] hover:bg-[#1D2842] border-[#283655] hover:border-[#2EE59D]/60 text-[#F3F6FC] shadow-[0_6px_16px_rgba(0,0,0,0.3)]'
+                }`}
+              >
+                {digit}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            disabled={!fingerprintReady || isBusy}
+            onClick={onUnlockFingerprint}
+            title={fingerprintReady ? 'Unlock with Fingerprint' : 'Enable Fingerprint in Settings'}
+            className={`h-14 rounded-2xl bg-[#151E32] border border-[#283655] flex items-center justify-center transition ${
+              fingerprintReady
+                ? 'hover:bg-[#1D2842] hover:border-[#2EE59D]/60 text-[#2EE59D] cursor-pointer'
+                : 'opacity-35 text-[#64748B] cursor-not-allowed'
+            }`}
+            aria-label="Fingerprint Unlock"
+          >
+            <Fingerprint className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => appendDigit('0')}
+            className="h-14 rounded-2xl bg-[#151E32] hover:bg-[#1D2842] active:scale-95 border border-[#283655] hover:border-[#2EE59D]/60 text-lg font-semibold text-[#F3F6FC] transition cursor-pointer"
+          >
+            0
+          </button>
+          <button
+            type="button"
+            onClick={handleBackspace}
+            className="h-14 rounded-2xl bg-[#151E32] hover:bg-[#1D2842] active:scale-95 border border-[#283655] flex items-center justify-center text-[#94A3B8] hover:text-[#F3F6FC] transition cursor-pointer"
+            aria-label="Backspace"
+          >
+            <Delete className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        <button
+          type="button"
+          disabled={pin.length < 4 || isBusy}
+          onClick={() => onUnlockPin(pin)}
+          className="w-full py-3 rounded-2xl bg-[#2EE59D] disabled:opacity-40 text-[#06291C] font-bold text-sm transition cursor-pointer"
+        >
+          {isBusy ? 'Decrypting...' : 'Unlock Vault'}
+        </button>
+
+        {fingerprintReady && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={onUnlockFingerprint}
+            className="w-full py-2.5 rounded-2xl border border-[#2EE59D]/55 bg-[#2EE59D]/10 hover:bg-[#2EE59D]/18 text-[#2EE59D] font-semibold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            <Fingerprint className="w-4 h-4" />
+            Unlock with Fingerprint / Biometric
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onSwitchAccount}
+          className="w-full py-1.5 text-xs text-[#94A3B8] hover:text-[#F3F6FC] transition cursor-pointer"
+        >
+          Switch Main Gmail / Login Different Vault
+        </button>
+      </div>
+    </div>
+  );
+}
