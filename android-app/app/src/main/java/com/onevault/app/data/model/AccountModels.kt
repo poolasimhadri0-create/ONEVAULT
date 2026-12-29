@@ -15,6 +15,7 @@ enum class AccountCategory(val label: String) {
 
 @Serializable
 data class PasswordHistoryEntry(
+    val id: String = "",
     val password: String,
     val changedAtMillis: Long
 )
@@ -62,7 +63,10 @@ data class EncryptedVaultEnvelope(
 data class VaultMetaConfig(
     val isSetupComplete: Boolean = false,
     val mainGmail: String = "",
+    val phoneNumber: String = "",
+    val saltBase64: String = "",
+    val deviceTrustToken: String = "",
     val biometricEnabled: Boolean = true,
     val autoLockSeconds: Int = 60,
-    val backendBaseUrl: String = "http://10.0.2.2:8000"
+    val backendBaseUrl: String = "http://16.176.133.45"
 )

@@ -32,12 +32,49 @@ object CryptoManager {
         encodeDefaults = true
     }
 
+    fun generateSaltBase64(): String {
+        val salt = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
+        return Base64.getEncoder().encodeToString(salt)
+    }
+
     fun deriveKey(pin: String, mainGmail: String, salt: ByteArray): SecretKeySpec {
         val normalizedSecret = "${pin.trim()}:${mainGmail.trim().lowercase()}".toCharArray()
         val spec = PBEKeySpec(normalizedSecret, salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
         val factory = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
         val encoded = factory.generateSecret(spec).encoded
         return SecretKeySpec(encoded, "AES")
+    }
+
+    fun deriveKey(pin: String, mainGmail: String, saltBase64: String): SecretKeySpec =
+        deriveKey(pin, mainGmail, Base64.getDecoder().decode(saltBase64))
+
+    fun deriveAuthVerifier(pin: String, mainGmail: String, saltBase64: String): String {
+        val normalizedGmail = mainGmail.trim().lowercase()
+        val secret = "auth:${pin.trim()}:$normalizedGmail".toCharArray()
+        val salt = Base64.getDecoder().decode(saltBase64)
+        val spec = PBEKeySpec(secret, salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
+        val factory = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
+        val encoded = factory.generateSecret(spec).encoded
+        return Base64.getEncoder().encodeToString(encoded)
+    }
+
+    fun encryptFieldWithKey(plainText: String, key: SecretKeySpec): Pair<String, String> {
+        if (plainText.isEmpty()) return "" to ""
+        val iv = ByteArray(IV_BYTES).also { secureRandom.nextBytes(it) }
+        val cipher = Cipher.getInstance(AES_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val cipherBytes = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
+        val encoder = Base64.getEncoder()
+        return encoder.encodeToString(cipherBytes) to encoder.encodeToString(iv)
+    }
+
+    fun decryptFieldWithKey(cipherText: String, ivBase64: String, key: SecretKeySpec): String {
+        if (cipherText.isBlank() || ivBase64.isBlank()) return ""
+        val decoder = Base64.getDecoder()
+        val cipher = Cipher.getInstance(AES_TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, decoder.decode(ivBase64)))
+        val plainBytes = cipher.doFinal(decoder.decode(cipherText))
+        return String(plainBytes, StandardCharsets.UTF_8)
     }
 
     fun encryptVault(

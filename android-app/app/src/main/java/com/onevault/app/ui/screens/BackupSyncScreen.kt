@@ -59,6 +59,7 @@ fun BackupSyncScreen(
     accountCount: Int,
     onExportBackupJson: () -> String?,
     onImportBackupJson: (rawJson: String, pin: String) -> Unit,
+    onTestBackendConnection: () -> Unit,
     onUpdateSecurityPreferences: (biometricEnabled: Boolean, autoLockSeconds: Int, backendBaseUrl: String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -292,11 +293,20 @@ fun BackupSyncScreen(
                 OutlinedTextField(
                     value = backendBaseUrl,
                     onValueChange = { backendBaseUrl = it },
-                    label = { Text("Sync Server URL (Backend)") },
+                    label = { Text("Sync Server URL (AWS EC2 Backend)") },
                     singleLine = true,
                     colors = vaultTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                OutlinedButton(
+                    onClick = onTestBackendConnection,
+                    border = BorderStroke(1.dp, VaultColors.EmeraldPrimary.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Test Cloud / MySQL Connection", color = VaultColors.EmeraldPrimary)
+                }
 
                 Button(
                     onClick = {

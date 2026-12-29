@@ -68,7 +68,8 @@ fun AccountDetailScreen(
     onEditFull: () -> Unit,
     onDelete: () -> Unit,
     onCopy: (label: String, value: String, sensitive: Boolean) -> Unit,
-    onQuickUpdatePassword: (newPassword: String) -> Unit
+    onQuickUpdatePassword: (newPassword: String) -> Unit,
+    onRemoveHistoryEntry: (index: Int, historyId: String) -> Unit
 ) {
     var flippedToHistory by remember { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
@@ -377,7 +378,7 @@ fun AccountDetailScreen(
                             color = VaultColors.TextMuted
                         )
                     } else {
-                        account.history.forEach { entry ->
+                        account.history.forEachIndexed { idx, entry ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = VaultColors.ObsidianBg.copy(alpha = 0.7f),
@@ -400,12 +401,21 @@ fun AccountDetailScreen(
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     }
-                                    IconButton(onClick = { onCopy("Old Password", entry.password, true) }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ContentCopy,
-                                            contentDescription = "Copy old password",
-                                            tint = VaultColors.EmeraldPrimary
-                                        )
+                                    Row {
+                                        IconButton(onClick = { onCopy("Old Password", entry.password, true) }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "Copy old password",
+                                                tint = VaultColors.EmeraldPrimary
+                                            )
+                                        }
+                                        IconButton(onClick = { onRemoveHistoryEntry(idx, entry.id) }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Remove from history",
+                                                tint = VaultColors.ErrorCoral
+                                            )
+                                        }
                                     }
                                 }
                             }

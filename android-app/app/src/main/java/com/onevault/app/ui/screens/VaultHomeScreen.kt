@@ -26,8 +26,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -71,6 +74,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.onevault.app.autofill.AutofillMatcher
 import com.onevault.app.data.model.AccountCategory
 import com.onevault.app.data.model.VaultAccount
+import com.onevault.app.security.CryptoManager
 import com.onevault.app.ui.VaultUiState
 import com.onevault.app.ui.components.Vault3DHeroSummaryCard
 import com.onevault.app.ui.components.categoryAccent
@@ -85,6 +89,8 @@ fun VaultHomeScreen(
     onCategoryFilterClick: (AccountCategory?) -> Unit,
     onToggleStaleOnly: () -> Unit,
     onOpenAccount: (String) -> Unit,
+    onQuickUpdatePassword: (accountId: String, newPassword: String) -> Unit,
+    onRemoveAccount: (accountId: String) -> Unit,
     onAddClick: () -> Unit,
     onLockClick: () -> Unit,
     onOpenProfile: () -> Unit
@@ -96,8 +102,76 @@ fun VaultHomeScreen(
     }
     var gmailPickerOpen by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
+    var updatingAccount by remember { mutableStateOf<VaultAccount?>(null) }
+    var quickNewPass by remember { mutableStateOf("") }
+    var removingAccount by remember { mutableStateOf<VaultAccount?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    updatingAccount?.let { acc ->
+        AlertDialog(
+            onDismissRequest = { updatingAccount = null },
+            containerColor = VaultColors.SurfaceDark,
+            title = { Text("Update ${acc.appName} Password") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${acc.gmail} • Old password moves to History",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    OutlinedTextField(
+                        value = quickNewPass,
+                        onValueChange = { quickNewPass = it },
+                        label = { Text("New Password") },
+                        trailingIcon = {
+                            IconButton(onClick = { quickNewPass = CryptoManager.generateStrongPassword() }) {
+                                Icon(Icons.Rounded.Casino, contentDescription = "Generate", tint = VaultColors.EmeraldPrimary)
+                            }
+                        },
+                        singleLine = true,
+                        colors = vaultTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val np = quickNewPass
+                    updatingAccount = null
+                    if (np.isNotBlank()) onQuickUpdatePassword(acc.id, np)
+                }) {
+                    Text("Update", color = VaultColors.EmeraldPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { updatingAccount = null }) {
+                    Text("Cancel", color = VaultColors.TextMuted)
+                }
+            }
+        )
+    }
+
+    removingAccount?.let { acc ->
+        AlertDialog(
+            onDismissRequest = { removingAccount = null },
+            containerColor = VaultColors.SurfaceDark,
+            title = { Text("Remove ${acc.appName}?") },
+            text = { Text("This account and its password history will be removed from your vault and cloud.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    removingAccount = null
+                    onRemoveAccount(acc.id)
+                }) {
+                    Text("Remove", color = VaultColors.ErrorCoral, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { removingAccount = null }) {
+                    Text("Cancel", color = VaultColors.TextMuted)
+                }
+            }
+        )
+    }
 
     if (gmailPickerOpen) {
         AlertDialog(
@@ -472,7 +546,12 @@ fun VaultHomeScreen(
                                     alpha = 1f - absNorm * 0.22f
                                 }
                             },
-                            onClick = { onOpenAccount(account.id) }
+                            onClick = { onOpenAccount(account.id) },
+                            onUpdatePasswordClick = {
+                                quickNewPass = account.password
+                                updatingAccount = account
+                            },
+                            onRemoveClick = { removingAccount = account }
                         )
                     }
                 }
@@ -497,7 +576,9 @@ fun VaultHomeScreen(
 private fun AccountVaultRow(
     account: VaultAccount,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onUpdatePasswordClick: () -> Unit,
+    onRemoveClick: () -> Unit
 ) {
     val accent = categoryAccent(account.category)
     val days = account.daysSinceUpdate()
@@ -557,10 +638,28 @@ private fun AccountVaultRow(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = account.category.label,
+                    text = account.gmail,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(onClick = onUpdatePasswordClick, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Key,
+                    contentDescription = "Update Password",
+                    tint = VaultColors.EmeraldPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            IconButton(onClick = onRemoveClick, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Remove Account",
+                    tint = VaultColors.ErrorCoral,
+                    modifier = Modifier.size(18.dp)
                 )
             }
 

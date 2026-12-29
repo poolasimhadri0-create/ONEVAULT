@@ -201,7 +201,9 @@ private fun OneVaultRoot(
                 when {
                     key == "setup" -> SetupVaultScreen(
                         isBusy = state.isBusy,
-                        onSetupComplete = viewModel::setupVault
+                        onRequestOtp = viewModel::requestOtp,
+                        onSetupComplete = viewModel::setupVaultWithOtp,
+                        onLoginExisting = viewModel::loginExistingWithOtp
                     )
 
                     key == "lock" -> LockVaultScreen(
@@ -211,7 +213,8 @@ private fun OneVaultRoot(
                         isBusy = state.isBusy,
                         isUnlockSuccess = state.isUnlockSuccess,
                         onUnlockPin = viewModel::unlockWithPin,
-                        onRequestBiometric = onLaunchBiometric
+                        onRequestBiometric = onLaunchBiometric,
+                        onSwitchAccount = viewModel::switchVaultAccount
                     )
 
                     key.startsWith("detail_") && state.selectedAccount != null -> {
@@ -227,6 +230,9 @@ private fun OneVaultRoot(
                             },
                             onQuickUpdatePassword = { newPass ->
                                 viewModel.quickUpdatePassword(acc.id, newPass)
+                            },
+                            onRemoveHistoryEntry = { idx, histId ->
+                                viewModel.removeHistoryEntry(acc.id, idx, histId)
                             }
                         )
                     }
@@ -244,7 +250,9 @@ private fun OneVaultRoot(
                         accountCount = state.accounts.size,
                         onToggleBiometric = viewModel::toggleBiometric,
                         onTestFingerprint = onTestBiometric,
+                        onChangeMasterPin = viewModel::changeMasterPin,
                         onLockVault = viewModel::lockVault,
+                        onSwitchAccount = viewModel::switchVaultAccount,
                         onDeleteVaultAccount = viewModel::deleteVaultAccount
                     )
 
@@ -253,6 +261,7 @@ private fun OneVaultRoot(
                         accountCount = state.accounts.size,
                         onExportBackupJson = viewModel::exportEncryptedBackupJson,
                         onImportBackupJson = viewModel::importEncryptedBackupJson,
+                        onTestBackendConnection = viewModel::testBackendConnection,
                         onUpdateSecurityPreferences = viewModel::updateSecurityPreferences,
                         onShowMessage = viewModel::showToast
                     )
@@ -264,6 +273,8 @@ private fun OneVaultRoot(
                         onCategoryFilterClick = viewModel::setCategoryFilter,
                         onToggleStaleOnly = viewModel::toggleStaleOnlyFilter,
                         onOpenAccount = viewModel::openAccount,
+                        onQuickUpdatePassword = viewModel::quickUpdatePassword,
+                        onRemoveAccount = viewModel::deleteAccount,
                         onAddClick = viewModel::startAddAccount,
                         onLockClick = viewModel::lockVault,
                         onOpenProfile = { viewModel.selectTab(VaultTab.PROFILE) }

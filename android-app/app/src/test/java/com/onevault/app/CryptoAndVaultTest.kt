@@ -135,4 +135,18 @@ class CryptoAndVaultTest {
         assertEquals(1, matched.size)
         assertEquals("Instagram", matched.first().appName)
     }
+
+    @Test
+    fun fieldEncryptionAndAuthVerifier_workCrossPlatform() {
+        val saltB64 = CryptoManager.generateSaltBase64()
+        val key = CryptoManager.deriveKey("1234", "Ravi@gmail.com", saltB64)
+        val (cipher, iv) = CryptoManager.encryptFieldWithKey("Secret@2026", key)
+        val plain = CryptoManager.decryptFieldWithKey(cipher, iv, key)
+        assertEquals("Secret@2026", plain)
+
+        val v1 = CryptoManager.deriveAuthVerifier("1234", "Ravi@gmail.com", saltB64)
+        val v2 = CryptoManager.deriveAuthVerifier("1234", "ravi@gmail.com", saltB64)
+        assertEquals(v1, v2)
+        assertTrue(v1.length >= 16)
+    }
 }

@@ -20,6 +20,7 @@ object VaultColors {
     val EmeraldDark = Color(0xFF06291C)
     val IndigoAccent = Color(0xFF6C8CFF)
     val CyanGlow = Color(0xFF38BDF8)
+    val SkyCyan = CyanGlow
 
     val TextPrimary = Color(0xFFF3F6FC)
     val TextMuted = Color(0xFF94A3B8)
