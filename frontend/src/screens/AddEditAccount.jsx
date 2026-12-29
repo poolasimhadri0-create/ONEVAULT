@@ -59,7 +59,7 @@ export function AddEditAccount({ mainGmail, knownGmails, editingAccount, onSave,
         <div>
           <label className="block text-xs text-[#94A3B8] mb-1.5">Category</label>
           <div className="flex gap-1.5 overflow-x-auto pb-1 whitespace-nowrap">
-            {CATEGORIES.map((cat) => (
+            {CATEGORIES.filter((c) => c !== 'Banking').map((cat) => (
               <button
                 key={cat}
                 type="button"

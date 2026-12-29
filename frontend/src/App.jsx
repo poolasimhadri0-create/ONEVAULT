@@ -87,8 +87,9 @@ export default function App() {
 
   const decryptServerAccounts = async (rows, pin, mainGmail, saltBase64) => {
     const aesKey = await deriveAesKeyCached(pin, mainGmail, saltBase64);
+    const webAllowedRows = rows.filter((r) => r.category !== 'Banking');
     return Promise.all(
-      rows.map(async (row) => {
+      webAllowedRows.map(async (row) => {
         const [password, notes, history] = await Promise.all([
           decryptFieldWithKey(row.encrypted_password, row.password_iv, aesKey),
           row.encrypted_notes
@@ -484,6 +485,10 @@ export default function App() {
   };
 
   const handleSaveAccount = async (incoming) => {
+    if (incoming.category === 'Banking') {
+      showToast('Banking passwords are Mobile-App Only and excluded from the website.');
+      return;
+    }
     if (!incoming.appName?.trim() || !incoming.gmail?.trim() || !incoming.password) {
       showToast('Please fill in App Name, Gmail, and Password.');
       return;
@@ -770,7 +775,10 @@ export default function App() {
     showToast('Security settings saved!');
   };
 
-  const accounts = payload?.accounts || [];
+  const accounts = useMemo(
+    () => (payload?.accounts || []).filter((a) => a.category !== 'Banking'),
+    [payload]
+  );
   const distinctGmails = useMemo(
     () => Array.from(new Set(accounts.map((a) => a.gmail.toLowerCase()).filter(Boolean))).sort(),
     [accounts]

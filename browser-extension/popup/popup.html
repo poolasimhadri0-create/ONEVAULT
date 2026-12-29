@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OneVault Extension</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <img src="../icons/icon48.png" alt="OneVault" class="logo" />
+          <div>
+            <div class="title">OneVault</div>
+            <div class="sub" id="sub-status">Zero-Knowledge Extension</div>
+          </div>
+        </div>
+        <div class="actions" id="top-actions" style="display:none;">
+          <button id="btn-sync" class="icon-btn" title="Sync from Cloud">↻</button>
+          <button id="btn-lock" class="icon-btn" title="Lock Vault">🔒</button>
+        </div>
+      </header>
+
+      <div id="banking-banner" class="banner banking" style="display:none;">
+        🛡️ <strong>Banking Site Protected</strong> — OneVault never saves or auto-fills banking passwords here.
+      </div>
+
+      <div id="toast" class="toast" style="display:none;"></div>
+
+      <!-- 1. Initial OTP Login -->
+      <section id="view-login" class="view" style="display:none;">
+        <div class="card">
+          <p class="muted">First-time extension login. Syncs non-banking passwords with your OneVault mobile app.</p>
+          <div class="tabs">
+            <button type="button" class="tab active" data-ch="sms">Mobile OTP</button>
+            <button type="button" class="tab" data-ch="email">Email OTP</button>
+          </div>
+          <div id="step-creds">
+            <input id="login-phone" type="tel" placeholder="Mobile Number (e.g. 9876543210)" />
+            <input id="login-gmail" type="email" placeholder="Main Gmail" style="display:none;" />
+            <input id="login-pin" type="password" maxlength="6" inputmode="numeric" placeholder="Master PIN (4-6 digits)" />
+            <button id="btn-send-otp" class="btn-primary">Send OTP</button>
+          </div>
+          <div id="step-otp" style="display:none;">
+            <div class="muted" id="otp-sent-to"></div>
+            <input id="otp-code" type="text" maxlength="6" inputmode="numeric" placeholder="Enter 6-digit OTP" />
+            <button id="btn-verify-otp" class="btn-primary">Verify &amp; Unlock</button>
+            <button id="btn-back-creds" class="btn-ghost">Back</button>
+          </div>
+          <div id="login-err" class="err"></div>
+        </div>
+      </section>
+
+      <!-- 2. Fast PIN Lock -->
+      <section id="view-lock" class="view" style="display:none;">
+        <div class="card">
+          <div class="center">
+            <div class="pill" id="lock-gmail"></div>
+            <h3>Enter 4-Digit Master PIN</h3>
+            <p id="pending-note" class="pending-note" style="display:none;"></p>
+          </div>
+          <input id="unlock-pin" type="password" maxlength="6" inputmode="numeric" placeholder="••••" autofocus />
+          <button id="btn-unlock" class="btn-primary">Unlock Extension</button>
+          <div id="unlock-err" class="err"></div>
+          <button id="btn-switch" class="btn-link">Switch Account / Login with OTP</button>
+        </div>
+      </section>
+
+      <!-- 3. Unlocked Vault -->
+      <section id="view-vault" class="view" style="display:none;">
+        <div class="policy-pill">🔒 Banking passwords excluded from web &amp; extension</div>
+        <div class="search-row">
+          <input id="search-input" type="search" placeholder="Search apps, Gmail, username..." />
+          <button id="btn-show-add" class="btn-mini">+ Add</button>
+        </div>
+
+        <div id="add-panel" class="card" style="display:none;margin-bottom:8px;">
+          <input id="add-app" type="text" placeholder="App / Site Name (e.g. Instagram)" />
+          <select id="add-cat">
+            <option value="Social">Social</option>
+            <option value="Gmail">Gmail</option>
+            <option value="Shopping">Shopping</option>
+            <option value="Work">Work</option>
+            <option value="Other">Other</option>
+          </select>
+          <input id="add-gmail" type="email" placeholder="Gmail Used" />
+          <input id="add-user" type="text" placeholder="Username (optional)" />
+          <input id="add-pass" type="text" placeholder="Password" />
+          <div class="row-gap">
+            <button id="btn-save-new" class="btn-primary">Save</button>
+            <button id="btn-cancel-add" class="btn-ghost">Cancel</button>
+          </div>
+        </div>
+
+        <div id="accounts-list" class="list"></div>
+      </section>
+    </div>
+    <script src="../shared/bankingGuard.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

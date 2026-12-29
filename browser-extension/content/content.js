@@ -1,0 +1,321 @@
+(function () {
+  if (window.top !== window.self) return;
+
+  const Guard = globalThis.OneVaultBankingGuard;
+  if (!Guard || Guard.isBankingSite(location.hostname, location.href, document.title)) {
+    // Strictly disabled on all banking/financial websites
+    return;
+  }
+
+  let shadowHost = null;
+  let fillPillHost = null;
+  let lastPromptSignature = '';
+  let cachedCreds = { username: '', password: '' };
+  let activePasswordInput = null;
+  let activeUsernameInput = null;
+
+  function findBestUsernameField(passInput) {
+    const scope = passInput.form || passInput.closest('div, section, main') || document;
+    const candidates = Array.from(
+      scope.querySelectorAll(
+        'input[type="email"], input[type="tel"], input[type="text"], input:not([type])'
+      )
+    ).filter((el) => {
+      if (el.offsetParent === null || el.disabled || el.readOnly) return false;
+      const hint = `${el.name} ${el.id} ${el.placeholder} ${el.autocomplete}`.toLowerCase();
+      return !/search|query|otp|captcha|code/.test(hint);
+    });
+    return candidates[candidates.length - 1] || candidates[0] || null;
+  }
+
+  function snapshotCredentials(passInput) {
+    if (!passInput || !passInput.value || passInput.value.length < 3) return;
+    const userInput = findBestUsernameField(passInput);
+    cachedCreds = {
+      username: (userInput?.value || '').trim(),
+      password: passInput.value
+    };
+  }
+
+  function removeSavePrompt() {
+    if (shadowHost) {
+      shadowHost.remove();
+      shadowHost = null;
+    }
+  }
+
+  function removeFillPill() {
+    if (fillPillHost) {
+      fillPillHost.remove();
+      fillPillHost = null;
+    }
+  }
+
+  function setNativeInputValue(input, value) {
+    if (!input) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (setter) setter.call(input, value);
+    else input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function showSavePrompt(username, password) {
+    if (Guard.isBankingSite(location.hostname, location.href, document.title)) return;
+    if (!password || password.length < 3) return;
+    const sig = `${location.hostname}|${username}|${password}`;
+    if (sig === lastPromptSignature) return;
+    lastPromptSignature = sig;
+
+    removeSavePrompt();
+    shadowHost = document.createElement('div');
+    shadowHost.id = 'onevault-save-banner-host';
+    shadowHost.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;';
+    const shadow = shadowHost.attachShadow({ mode: 'open' });
+
+    const hostLabel = location.hostname.replace(/^www\./, '').replace(/^m\./, '');
+    const appGuess = hostLabel.split('.')[0] || 'Website';
+    const niceName = appGuess.charAt(0).toUpperCase() + appGuess.slice(1);
+
+    shadow.innerHTML = `
+      <style>
+        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        .card {
+          width: 318px; background: #0B101D; color: #F3F6FC;
+          border: 1px solid rgba(46, 229, 157, 0.55); border-radius: 18px;
+          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55); padding: 14px;
+        }
+        .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+        .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: #2EE59D; }
+        .dot { width: 10px; height: 10px; border-radius: 50%; background: #2EE59D; }
+        .close { background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 16px; padding: 2px 6px; }
+        .site { font-size: 14px; font-weight: 700; color: #F3F6FC; margin-bottom: 2px; }
+        .sub { font-size: 12px; color: #94A3B8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 12px; }
+        .btns { display: flex; gap: 8px; }
+        .btn-save {
+          flex: 1; background: #2EE59D; color: #06291C; border: none; border-radius: 11px;
+          padding: 9px 12px; font-size: 12px; font-weight: 800; cursor: pointer;
+        }
+        .btn-save:hover { background: #24cf8c; }
+        .btn-no {
+          background: #151E32; color: #94A3B8; border: 1px solid #283655; border-radius: 11px;
+          padding: 9px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+        }
+        .msg { font-size: 12px; color: #2EE59D; font-weight: 600; margin-top: 8px; }
+      </style>
+      <div class="card">
+        <div class="head">
+          <div class="brand"><span class="dot"></span> Save to OneVault?</div>
+          <button class="close" id="ov-close">&times;</button>
+        </div>
+        <div class="site">${niceName} (${hostLabel})</div>
+        <div class="sub">${username ? username : 'Using Primary Vault Gmail'} • ••••••••</div>
+        <div class="btns">
+          <button class="btn-save" id="ov-save">Save Password</button>
+          <button class="btn-no" id="ov-no">Not Now</button>
+        </div>
+        <div class="msg" id="ov-status" style="display:none;"></div>
+      </div>
+    `;
+
+    shadow.getElementById('ov-close').onclick = removeSavePrompt;
+    shadow.getElementById('ov-no').onclick = removeSavePrompt;
+    shadow.getElementById('ov-save').onclick = () => {
+      const btn = shadow.getElementById('ov-save');
+      const status = shadow.getElementById('ov-status');
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+
+      chrome.runtime.sendMessage(
+        {
+          type: 'SAVE_CREDENTIAL',
+          payload: {
+            appName: niceName,
+            hostname: location.hostname,
+            url: location.href,
+            pageTitle: document.title,
+            username,
+            password,
+            notes: location.hostname
+          }
+        },
+        (resp) => {
+          status.style.display = 'block';
+          if (resp?.ok) {
+            status.textContent = resp.alreadySaved
+              ? 'Already saved in OneVault!'
+              : `Saved ${niceName} & synced to Mobile App!`;
+            setTimeout(removeSavePrompt, 1800);
+          } else if (resp?.needsUnlock) {
+            status.style.color = '#FBBF24';
+            status.textContent = 'Queued! Click OneVault icon in Chrome bar & enter PIN to finish saving.';
+          } else {
+            status.style.color = '#FB7185';
+            status.textContent = resp?.error || 'Could not save right now.';
+            btn.disabled = false;
+            btn.textContent = 'Retry Save';
+          }
+        }
+      );
+    };
+
+    document.documentElement.appendChild(shadowHost);
+  }
+
+  function showFillPill(targetInput, passInput) {
+    removeFillPill();
+    chrome.runtime.sendMessage(
+      {
+        type: 'GET_PAGE_SUGGESTIONS',
+        hostname: location.hostname,
+        url: location.href,
+        pageTitle: document.title
+      },
+      (resp) => {
+        if (!resp?.ok || resp.blockedBanking || !resp.matches?.length) return;
+
+        const rect = targetInput.getBoundingClientRect();
+        fillPillHost = document.createElement('div');
+        fillPillHost.style.cssText = `position:fixed;top:${Math.max(8, rect.bottom + 6)}px;left:${Math.max(8, rect.left)}px;z-index:2147483646;`;
+        const shadow = fillPillHost.attachShadow({ mode: 'open' });
+
+        const rowsHtml = resp.matches
+          .slice(0, 4)
+          .map(
+            (m, i) => `
+          <button class="item" data-idx="${i}">
+            <span class="title">${m.appName}</span>
+            <span class="sub">${m.username || m.gmail}</span>
+          </button>`
+          )
+          .join('');
+
+        shadow.innerHTML = `
+          <style>
+            * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+            .box {
+              min-width: 240px; max-width: 310px; background: #0B101D; border: 1px solid #283655;
+              border-radius: 14px; box-shadow: 0 14px 36px rgba(0,0,0,0.55); padding: 6px;
+            }
+            .hdr { font-size: 10px; color: #2EE59D; font-weight: 700; padding: 4px 8px; letter-spacing: .04em; }
+            .item {
+              width: 100%; display: flex; flex-direction: column; align-items: flex-start;
+              background: #151E32; border: 1px solid transparent; border-radius: 10px;
+              padding: 8px 10px; margin-top: 4px; cursor: pointer; text-align: left;
+            }
+            .item:hover { border-color: #2EE59D; }
+            .title { color: #F3F6FC; font-size: 12px; font-weight: 700; }
+            .sub { color: #94A3B8; font-size: 11px; }
+          </style>
+          <div class="box">
+            <div class="hdr">ONEVAULT AUTO-FILL</div>
+            ${rowsHtml}
+          </div>
+        `;
+
+        shadow.querySelectorAll('.item').forEach((btn) => {
+          btn.onmousedown = (e) => {
+            e.preventDefault();
+            const picked = resp.matches[Number(btn.dataset.idx)];
+            if (!picked) return;
+            const uField = findBestUsernameField(passInput);
+            if (uField) setNativeInputValue(uField, picked.username || picked.gmail);
+            setNativeInputValue(passInput, picked.password);
+            removeFillPill();
+          };
+        });
+
+        document.documentElement.appendChild(fillPillHost);
+      }
+    );
+  }
+
+  function wirePasswordInputs() {
+    const passFields = document.querySelectorAll('input[type="password"]');
+    passFields.forEach((passInput) => {
+      if (passInput.dataset.ovWired === '1') return;
+      passInput.dataset.ovWired = '1';
+
+      const userInput = findBestUsernameField(passInput);
+      const onFocus = (target) => () => {
+        activePasswordInput = passInput;
+        activeUsernameInput = userInput;
+        showFillPill(target, passInput);
+      };
+
+      passInput.addEventListener('focus', onFocus(passInput));
+      if (userInput && userInput.dataset.ovWired !== '1') {
+        userInput.dataset.ovWired = '1';
+        userInput.addEventListener('focus', onFocus(userInput));
+      }
+
+      passInput.addEventListener('input', () => {
+        snapshotCredentials(passInput);
+      });
+
+      passInput.addEventListener('blur', () => {
+        setTimeout(() => {
+          if (document.activeElement !== passInput && document.activeElement !== userInput) {
+            removeFillPill();
+          }
+        }, 180);
+        snapshotCredentials(passInput);
+      });
+
+      if (passInput.form && passInput.form.dataset.ovSubmitWired !== '1') {
+        passInput.form.dataset.ovSubmitWired = '1';
+        passInput.form.addEventListener('submit', () => {
+          snapshotCredentials(passInput);
+          showSavePrompt(cachedCreds.username, cachedCreds.password);
+        });
+      }
+    });
+  }
+
+  // Detect SPA button clicks ("Sign up", "Log in", "Create account", "Next")
+  document.addEventListener(
+    'click',
+    (e) => {
+      const btn = e.target?.closest('button, [role="button"], input[type="submit"]');
+      if (!btn || !activePasswordInput) return;
+      const txt = `${btn.textContent || ''} ${btn.value || ''}`.toLowerCase();
+      if (/sign\s*up|log\s*in|login|register|create|submit|continue|next|save/.test(txt)) {
+        snapshotCredentials(activePasswordInput);
+        if (cachedCreds.password.length >= 3) {
+          showSavePrompt(cachedCreds.username, cachedCreds.password);
+        }
+      }
+    },
+    true
+  );
+
+  // Receive direct Fill / Capture commands from Extension Popup
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (Guard.isBankingSite(location.hostname, location.href, document.title)) {
+      sendResponse({ ok: false, blockedBanking: true });
+      return;
+    }
+    if (msg?.type === 'FILL_ACTIVE_TAB') {
+      const passInput = document.querySelector('input[type="password"]');
+      if (!passInput) {
+        sendResponse({ ok: false, error: 'No password field found on this page.' });
+        return;
+      }
+      const userInput = findBestUsernameField(passInput);
+      if (userInput) setNativeInputValue(userInput, msg.username || msg.gmail);
+      setNativeInputValue(passInput, msg.password);
+      sendResponse({ ok: true });
+    }
+  });
+
+  wirePasswordInputs();
+  let scanTimer = null;
+  const observer = new MutationObserver(() => {
+    if (scanTimer) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      wirePasswordInputs();
+    }, 350);
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+})();
