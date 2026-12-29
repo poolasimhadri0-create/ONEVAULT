@@ -149,4 +149,25 @@ class CryptoAndVaultTest {
         assertEquals(v1, v2)
         assertTrue(v1.length >= 16)
     }
+
+    @Test
+    fun fastKeyCacheAndPinDigest_encryptDecryptRoundTrip() {
+        val saltB64 = CryptoManager.generateSaltBase64()
+        val saltBytes = java.util.Base64.getDecoder().decode(saltB64)
+        val payload = VaultPayload(
+            mainGmail = "fast@gmail.com",
+            accounts = listOf(VaultAccount(appName = "Instagram", gmail = "fast@gmail.com", password = "Pass@123"))
+        )
+        val key = CryptoManager.deriveKey("4321", payload.mainGmail, saltBytes)
+        val keyCopy = CryptoManager.keyFromBase64(CryptoManager.keyToBase64(key))
+        val envelope = CryptoManager.encryptVaultWithKey(payload, keyCopy, saltBytes)
+        val decrypted = CryptoManager.decryptVaultWithKey(envelope, keyCopy)
+        assertEquals(payload.accounts, decrypted.accounts)
+
+        val digest1 = CryptoManager.fastPinDigestBase64("4321", saltB64)
+        val digest2 = CryptoManager.fastPinDigestBase64("4321", saltB64)
+        val digestWrong = CryptoManager.fastPinDigestBase64("9999", saltB64)
+        assertEquals(digest1, digest2)
+        assertNotEquals(digest1, digestWrong)
+    }
 }

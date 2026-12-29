@@ -1,2 +1,11 @@
--keepattributes *Annotation*
+-keepattributes *Annotation*,InnerClasses,Signature
 -keepclassmembers class com.onevault.app.data.model.** { *; }
+-keep class com.onevault.app.data.model.** { *; }
+-keepclassmembers class com.onevault.app.data.remote.** { *; }
+-keep class com.onevault.app.data.remote.** { *; }
+-keepclassmembers class com.onevault.app.security.QuickUnlockRecord { *; }
+-keep class com.onevault.app.security.QuickUnlockRecord { *; }
+-keep class com.onevault.app.autofill.** { *; }
+
+-keepattributes SourceFile,LineNumberTable
+-dontwarn kotlinx.serialization.**

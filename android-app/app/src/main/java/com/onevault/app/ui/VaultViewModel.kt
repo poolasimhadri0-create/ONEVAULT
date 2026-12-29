@@ -29,6 +29,9 @@ import com.onevault.app.data.remote.SetupRequestDto
 import com.onevault.app.data.remote.VaultApiClient
 import com.onevault.app.security.CryptoManager
 import com.onevault.app.security.KeystoreHelper
+import com.onevault.app.security.QuickUnlockRecord
+import java.util.Base64
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -89,6 +92,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = VaultStorage(application.applicationContext)
     private var activePin: String? = null
     private var activeSaltBase64: String? = null
+    private var cachedLocalKey: SecretKeySpec? = null
+    private var cachedLocalSalt: ByteArray? = null
+    private var cachedRemoteKey: SecretKeySpec? = null
+    private var cachedAuthVerifier: String? = null
     private var authToken: String? = null
     private var currentPayload: VaultPayload? = null
     private var backgroundTimestampMillis: Long? = null
@@ -295,19 +302,47 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             biometricEnabled = enableBiometric
         )
 
-        withContext(Dispatchers.IO) {
-            val envelope = CryptoManager.encryptVault(payload, pin)
-            storage.saveEnvelope(envelope)
-            storage.saveMeta(updatedMeta)
-            if (enableBiometric) {
-                KeystoreHelper.storePinForBiometric(getApplication(), pin)
+        val cryptoReady = withContext(Dispatchers.Default) {
+            val existingEnv = storage.loadEnvelope()
+            val localSalt = if (existingEnv != null && existingEnv.mainGmail.equals(cleanGmail, ignoreCase = true)) {
+                Base64.getDecoder().decode(existingEnv.saltBase64)
             } else {
-                KeystoreHelper.clearBiometricPin(getApplication())
+                Base64.getDecoder().decode(CryptoManager.generateSaltBase64())
             }
+            val localKey = CryptoManager.deriveKey(pin, cleanGmail, localSalt)
+            val envelope = CryptoManager.encryptVaultWithKey(payload, localKey, localSalt)
+            val rKey = if (saltBase64.isNotBlank()) CryptoManager.deriveKey(pin, cleanGmail, saltBase64) else null
+            val verifier = if (saltBase64.isNotBlank()) CryptoManager.deriveAuthVerifier(pin, cleanGmail, saltBase64) else ""
+            val checkSalt = CryptoManager.generateSaltBase64()
+            val quickRecord = QuickUnlockRecord(
+                mainGmail = cleanGmail,
+                pinCheckSaltBase64 = checkSalt,
+                pinDigestBase64 = CryptoManager.fastPinDigestBase64(pin, checkSalt),
+                localSaltBase64 = envelope.saltBase64,
+                localKeyBase64 = CryptoManager.keyToBase64(localKey),
+                remoteSaltBase64 = saltBase64,
+                remoteKeyBase64 = rKey?.let { CryptoManager.keyToBase64(it) }.orEmpty(),
+                authVerifier = verifier
+            )
+            withContext(Dispatchers.IO) {
+                storage.saveEnvelope(envelope)
+                storage.saveMeta(updatedMeta)
+                KeystoreHelper.storeQuickUnlock(getApplication(), quickRecord)
+                if (enableBiometric) {
+                    KeystoreHelper.storePinForBiometric(getApplication(), pin)
+                } else {
+                    KeystoreHelper.clearBiometricPin(getApplication())
+                }
+            }
+            Triple(localKey, localSalt, Pair(rKey, verifier))
         }
 
         activePin = pin
         activeSaltBase64 = saltBase64
+        cachedLocalKey = cryptoReady.first
+        cachedLocalSalt = cryptoReady.second
+        cachedRemoteKey = cryptoReady.third.first
+        cachedAuthVerifier = cryptoReady.third.second.ifBlank { null }
         authToken = token
         currentPayload = payload
         _uiState.update {
@@ -332,90 +367,235 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val baseUrl = currentMeta.backendBaseUrl
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, pinError = null) }
-
-            // Try EC2 backend with trusted device token (normal 4-digit PIN, no OTP needed)
-            if (cleanGmail.isNotBlank() && currentMeta.deviceTrustToken.isNotBlank()) {
-                val remoteAttempt = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val saltInfo = VaultApiClient.getSalt(baseUrl, mainGmail = cleanGmail)
-                        if (!saltInfo.exists || saltInfo.saltBase64.isNullOrBlank()) {
-                            throw ApiException("Account not found on server.", 404)
-                        }
-                        val verifier = CryptoManager.deriveAuthVerifier(cleanPin, cleanGmail, saltInfo.saltBase64)
-                        val authResp = VaultApiClient.login(
-                            baseUrl,
-                            LoginRequestDto(
-                                mainGmail = cleanGmail,
-                                authVerifier = verifier,
-                                deviceTrustToken = currentMeta.deviceTrustToken
-                            )
-                        )
-                        val rows = VaultApiClient.listAccounts(baseUrl, authResp.accessToken)
-                        val decrypted = decryptServerAccounts(rows, cleanPin, cleanGmail, authResp.saltBase64)
-                        authResp to decrypted
-                    }
-                }
-                if (remoteAttempt.isSuccess) {
-                    val (auth, accounts) = remoteAttempt.getOrThrow()
-                    finishAuthSuccess(
-                        cleanGmail = auth.mainGmail,
-                        phoneNumber = auth.phoneNumber.orEmpty(),
-                        pin = cleanPin,
-                        saltBase64 = auth.saltBase64,
-                        accounts = accounts,
-                        enableBiometric = currentMeta.biometricEnabled,
-                        token = auth.accessToken,
-                        deviceTrustToken = auth.deviceTrustToken,
-                        connected = true
-                    )
-                    return@launch
-                } else {
-                    val err = remoteAttempt.exceptionOrNull()
-                    if (err is ApiException && err.statusCode == 401 &&
-                        err.message.orEmpty().contains("Invalid Main Gmail or Master PIN")
-                    ) {
-                        _uiState.update {
-                            it.copy(isBusy = false, pinError = "Wrong PIN. Please try again.")
-                        }
+            val envelope = storage.loadEnvelope()
+            if (envelope != null) {
+                // Fast hardware-Keystore unlock path (<30ms, zero PBKDF2 / network wait)
+                val quick = withContext(Dispatchers.IO) { KeystoreHelper.loadQuickUnlock(getApplication()) }
+                if (quick != null &&
+                    quick.mainGmail.equals(envelope.mainGmail, ignoreCase = true) &&
+                    quick.localSaltBase64 == envelope.saltBase64
+                ) {
+                    if (!KeystoreHelper.verifyQuickUnlock(quick, cleanPin)) {
+                        _uiState.update { it.copy(isBusy = false, pinError = "Wrong PIN. Please try again.") }
                         return@launch
                     }
-                    // Otherwise fall back to offline encrypted local vault
+                    val decrypted = withContext(Dispatchers.Default) {
+                        runCatching {
+                            val localKey = CryptoManager.keyFromBase64(quick.localKeyBase64)
+                            localKey to CryptoManager.decryptVaultWithKey(envelope, localKey)
+                        }
+                    }
+                    if (decrypted.isSuccess) {
+                        val (localKey, payload) = decrypted.getOrThrow()
+                        activePin = cleanPin
+                        activeSaltBase64 = currentMeta.saltBase64.ifBlank { quick.remoteSaltBase64 }.ifBlank { envelope.saltBase64 }
+                        cachedLocalKey = localKey
+                        cachedLocalSalt = Base64.getDecoder().decode(envelope.saltBase64)
+                        cachedRemoteKey = quick.remoteKeyBase64.takeIf { it.isNotBlank() }?.let { CryptoManager.keyFromBase64(it) }
+                        cachedAuthVerifier = quick.authVerifier.ifBlank { null }
+                        currentPayload = payload
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                isUnlockSuccess = false,
+                                isUnlocked = true,
+                                accounts = payload.accounts,
+                                pinError = null
+                            )
+                        }
+                        launchBackgroundCloudSync(cleanPin, currentMeta)
+                        return@launch
+                    }
+                }
+
+                // Cold local unlock fallback (runs PBKDF2 once without blocking on network, then caches Keystore key)
+                _uiState.update { it.copy(isBusy = true, pinError = null) }
+                val coldResult = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val localSalt = Base64.getDecoder().decode(envelope.saltBase64)
+                        val localKey = CryptoManager.deriveKey(cleanPin, envelope.mainGmail, localSalt)
+                        val payload = CryptoManager.decryptVaultWithKey(envelope, localKey)
+                        Triple(localKey, localSalt, payload)
+                    }
+                }
+                coldResult.onSuccess { (localKey, localSalt, payload) ->
+                    val rSalt = currentMeta.saltBase64.ifBlank { envelope.saltBase64 }
+                    activePin = cleanPin
+                    activeSaltBase64 = rSalt
+                    cachedLocalKey = localKey
+                    cachedLocalSalt = localSalt
+                    currentPayload = payload
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            isUnlockSuccess = false,
+                            isUnlocked = true,
+                            accounts = payload.accounts,
+                            pinError = null
+                        )
+                    }
+                    viewModelScope.launch(Dispatchers.Default) {
+                        val rKey = if (rSalt.isNotBlank()) CryptoManager.deriveKey(cleanPin, envelope.mainGmail, rSalt) else null
+                        val verifier = if (rSalt.isNotBlank()) CryptoManager.deriveAuthVerifier(cleanPin, envelope.mainGmail, rSalt) else ""
+                        cachedRemoteKey = rKey
+                        cachedAuthVerifier = verifier.ifBlank { null }
+                        val checkSalt = CryptoManager.generateSaltBase64()
+                        KeystoreHelper.storeQuickUnlock(
+                            getApplication(),
+                            QuickUnlockRecord(
+                                mainGmail = envelope.mainGmail.trim().lowercase(),
+                                pinCheckSaltBase64 = checkSalt,
+                                pinDigestBase64 = CryptoManager.fastPinDigestBase64(cleanPin, checkSalt),
+                                localSaltBase64 = envelope.saltBase64,
+                                localKeyBase64 = CryptoManager.keyToBase64(localKey),
+                                remoteSaltBase64 = rSalt,
+                                remoteKeyBase64 = rKey?.let { CryptoManager.keyToBase64(it) }.orEmpty(),
+                                authVerifier = verifier
+                            )
+                        )
+                        if (currentMeta.biometricEnabled) {
+                            KeystoreHelper.storePinForBiometric(getApplication(), cleanPin)
+                        }
+                        launchBackgroundCloudSync(cleanPin, currentMeta)
+                    }
+                    return@launch
+                }.onFailure {
+                    _uiState.update { it.copy(isBusy = false, pinError = "Wrong PIN. Please try again.") }
+                    return@launch
                 }
             }
 
-            val envelope = storage.loadEnvelope()
-            if (envelope == null) {
+            // Remote fallback only when no local vault file exists yet
+            if (cleanGmail.isBlank() || currentMeta.deviceTrustToken.isBlank()) {
                 _uiState.update { it.copy(isBusy = false, isSetupComplete = false, pinError = "Please login with OTP.") }
                 return@launch
             }
-
-            val localResult = withContext(Dispatchers.IO) {
-                runCatching { CryptoManager.decryptVault(envelope, cleanPin) }
-            }
-            localResult.onSuccess { payload ->
-                activePin = cleanPin
-                activeSaltBase64 = currentMeta.saltBase64.ifBlank { envelope.saltBase64 }
-                authToken = null
-                currentPayload = payload
-                if (currentMeta.biometricEnabled) {
-                    withContext(Dispatchers.IO) {
-                        KeystoreHelper.storePinForBiometric(getApplication(), cleanPin)
+            _uiState.update { it.copy(isBusy = true, pinError = null) }
+            val remoteAttempt = withContext(Dispatchers.IO) {
+                runCatching {
+                    val saltInfo = VaultApiClient.getSalt(baseUrl, mainGmail = cleanGmail)
+                    if (!saltInfo.exists || saltInfo.saltBase64.isNullOrBlank()) {
+                        throw ApiException("Account not found on server.", 404)
                     }
+                    val verifier = CryptoManager.deriveAuthVerifier(cleanPin, cleanGmail, saltInfo.saltBase64)
+                    val authResp = VaultApiClient.login(
+                        baseUrl,
+                        LoginRequestDto(
+                            mainGmail = cleanGmail,
+                            authVerifier = verifier,
+                            deviceTrustToken = currentMeta.deviceTrustToken
+                        )
+                    )
+                    val rows = VaultApiClient.listAccounts(baseUrl, authResp.accessToken)
+                    val decrypted = decryptServerAccounts(rows, cleanPin, cleanGmail, authResp.saltBase64)
+                    authResp to decrypted
                 }
+            }
+            if (remoteAttempt.isSuccess) {
+                val (auth, accounts) = remoteAttempt.getOrThrow()
+                finishAuthSuccess(
+                    cleanGmail = auth.mainGmail,
+                    phoneNumber = auth.phoneNumber.orEmpty(),
+                    pin = cleanPin,
+                    saltBase64 = auth.saltBase64,
+                    accounts = accounts,
+                    enableBiometric = currentMeta.biometricEnabled,
+                    token = auth.accessToken,
+                    deviceTrustToken = auth.deviceTrustToken,
+                    connected = true
+                )
+            } else {
+                val err = remoteAttempt.exceptionOrNull()
                 _uiState.update {
                     it.copy(
                         isBusy = false,
-                        backendConnected = false,
-                        isUnlockSuccess = false,
-                        isUnlocked = true,
-                        accounts = payload.accounts,
-                        pinError = null
+                        pinError = if (err is ApiException && err.statusCode == 401) {
+                            "Wrong PIN. Please try again."
+                        } else {
+                            err?.message ?: "Could not connect to server."
+                        }
                     )
                 }
-            }.onFailure {
-                _uiState.update {
-                    it.copy(isBusy = false, pinError = "Wrong PIN. Please try again.")
+            }
+        }
+    }
+
+    private fun launchBackgroundCloudSync(pin: String, metaSnapshot: VaultMetaConfig) {
+        val cleanGmail = metaSnapshot.mainGmail.trim().lowercase()
+        val trustToken = metaSnapshot.deviceTrustToken
+        if (cleanGmail.isBlank() || trustToken.isBlank()) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val baseUrl = metaSnapshot.backendBaseUrl
+                var saltToUse = metaSnapshot.saltBase64
+                var verifierToUse = cachedAuthVerifier
+                if (saltToUse.isBlank() || verifierToUse.isNullOrBlank()) {
+                    val saltInfo = VaultApiClient.getSalt(baseUrl, mainGmail = cleanGmail)
+                    if (!saltInfo.exists || saltInfo.saltBase64.isNullOrBlank()) return@runCatching
+                    saltToUse = saltInfo.saltBase64
+                    verifierToUse = CryptoManager.deriveAuthVerifier(pin, cleanGmail, saltToUse)
+                }
+
+                val authResp = VaultApiClient.login(
+                    baseUrl,
+                    LoginRequestDto(
+                        mainGmail = cleanGmail,
+                        authVerifier = verifierToUse,
+                        deviceTrustToken = trustToken
+                    )
+                )
+                if (!_uiState.value.isUnlocked || activePin != pin) return@runCatching
+
+                val rKey = cachedRemoteKey?.takeIf { authResp.saltBase64 == saltToUse }
+                    ?: CryptoManager.deriveKey(pin, cleanGmail, authResp.saltBase64)
+                cachedRemoteKey = rKey
+                cachedAuthVerifier = verifierToUse
+                activeSaltBase64 = authResp.saltBase64
+                authToken = authResp.accessToken
+
+                val rows = VaultApiClient.listAccounts(baseUrl, authResp.accessToken)
+                val serverAccounts = decryptServerAccountsWithKey(rows, rKey)
+                val updatedMeta = metaSnapshot.copy(
+                    phoneNumber = authResp.phoneNumber.orEmpty().ifBlank { metaSnapshot.phoneNumber },
+                    saltBase64 = authResp.saltBase64,
+                    deviceTrustToken = authResp.deviceTrustToken
+                )
+                storage.saveMeta(updatedMeta)
+
+                if (!_uiState.value.isUnlocked || activePin != pin) return@runCatching
+                val localAccounts = currentPayload?.accounts.orEmpty()
+                if (serverAccounts != localAccounts) {
+                    val syncedPayload = VaultPayload(
+                        mainGmail = cleanGmail,
+                        accounts = serverAccounts,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    val lKey = cachedLocalKey
+                    val lSalt = cachedLocalSalt
+                    val env = if (lKey != null && lSalt != null) {
+                        CryptoManager.encryptVaultWithKey(syncedPayload, lKey, lSalt)
+                    } else {
+                        CryptoManager.encryptVault(syncedPayload, pin)
+                    }
+                    storage.saveEnvelope(env)
+                    currentPayload = syncedPayload
+                    _uiState.update {
+                        it.copy(
+                            backendConnected = true,
+                            meta = updatedMeta,
+                            accounts = serverAccounts
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(backendConnected = true, meta = updatedMeta) }
+                }
+            }.onFailure { err ->
+                if (err is ApiException && err.statusCode == 401 &&
+                    err.message.orEmpty().contains("Invalid Main Gmail or Master PIN")
+                ) {
+                    lockVault()
+                    _uiState.update { it.copy(pinError = "PIN changed on another device. Enter new PIN.") }
                 }
             }
         }
@@ -438,6 +618,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun lockVault() {
         activePin = null
+        cachedLocalKey = null
+        cachedLocalSalt = null
+        cachedRemoteKey = null
+        cachedAuthVerifier = null
         authToken = null
         currentPayload = null
         _uiState.update {
@@ -454,11 +638,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun switchVaultAccount() {
         activePin = null
         activeSaltBase64 = null
+        cachedLocalKey = null
+        cachedLocalSalt = null
+        cachedRemoteKey = null
+        cachedAuthVerifier = null
         authToken = null
         currentPayload = null
         viewModelScope.launch(Dispatchers.IO) {
             storage.deleteAllData()
-            KeystoreHelper.clearBiometricPin(getApplication())
+            KeystoreHelper.clearAll(getApplication())
         }
         _uiState.value = VaultUiState(isSetupComplete = false, isUnlocked = false)
     }
@@ -524,8 +712,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshFromLocalCache() {
         val pin = activePin ?: return
         val env = storage.loadEnvelope() ?: return
+        val lKey = cachedLocalKey
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { runCatching { CryptoManager.decryptVault(env, pin) } }
+            val res = withContext(Dispatchers.Default) {
+                runCatching {
+                    if (lKey != null) CryptoManager.decryptVaultWithKey(env, lKey)
+                    else CryptoManager.decryptVault(env, pin)
+                }
+            }
             res.onSuccess { decrypted ->
                 currentPayload = decrypted
                 _uiState.update { it.copy(accounts = decrypted.accounts) }
@@ -584,13 +778,23 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             notes = notes
         )
         val updated = VaultDomain.upsertAccount(payload, incoming)
-        val savedLocal = updated.accounts.find { it.id == assignedId }
+        val savedLocal = updated.accounts.find { it.id == assignedId } ?: return
 
-        viewModelScope.launch {
-            var syncedAccounts = updated.accounts
-            val token = authToken
-            val salt = activeSaltBase64
-            if (token != null && salt != null && savedLocal != null) {
+        persistUnlockedPayload(updated, pin)
+        _uiState.update {
+            it.copy(
+                accounts = updated.accounts,
+                currentTab = VaultTab.HOME,
+                editingAccountId = null,
+                selectedAccountId = assignedId
+            )
+        }
+        showToast(if (editingId == null) "$appName saved!" else "$appName updated!")
+
+        val token = authToken
+        val salt = activeSaltBase64
+        if (token != null && salt != null) {
+            viewModelScope.launch {
                 val syncResult = withContext(Dispatchers.IO) {
                     runCatching {
                         val dto = encryptAccountForApi(savedLocal, pin, _uiState.value.meta.mainGmail, salt)
@@ -602,6 +806,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 syncResult.onSuccess { serverRow ->
+                    val latest = currentPayload ?: return@onSuccess
                     val syncedHistory = serverRow.history.mapIndexed { idx, h ->
                         PasswordHistoryEntry(
                             id = h.id,
@@ -609,26 +814,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             changedAtMillis = h.changedAtMs
                         )
                     }
-                    syncedAccounts = updated.accounts.map {
+                    val mergedAccounts = latest.accounts.map {
                         if (it.id == assignedId) it.copy(history = syncedHistory) else it
                     }
-                    _uiState.update { it.copy(backendConnected = true) }
-                }.onFailure { err ->
-                    showToast("Saved locally (Cloud sync error: ${err.message})")
+                    val syncedPayload = latest.copy(accounts = mergedAccounts, updatedAtMillis = System.currentTimeMillis())
+                    persistUnlockedPayload(syncedPayload, pin)
+                    _uiState.update { it.copy(accounts = syncedPayload.accounts, backendConnected = true) }
                 }
             }
-
-            val finalPayload = updated.copy(accounts = syncedAccounts)
-            persistUnlockedPayload(finalPayload, pin)
-            _uiState.update {
-                it.copy(
-                    accounts = finalPayload.accounts,
-                    currentTab = VaultTab.HOME,
-                    editingAccountId = null,
-                    selectedAccountId = assignedId
-                )
-            }
-            showToast(if (editingId == null) "$appName saved and encrypted!" else "$appName updated!")
         }
     }
 
@@ -651,11 +844,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         )
         val updatedAcc = updated.accounts.find { it.id == accountId } ?: return
 
-        viewModelScope.launch {
-            var syncedAccounts = updated.accounts
-            val token = authToken
-            val salt = activeSaltBase64
-            if (token != null && salt != null) {
+        persistUnlockedPayload(updated, pin)
+        _uiState.update { it.copy(accounts = updated.accounts) }
+        showToast("New password saved!")
+
+        val token = authToken
+        val salt = activeSaltBase64
+        if (token != null && salt != null) {
+            viewModelScope.launch {
                 val syncResult = withContext(Dispatchers.IO) {
                     runCatching {
                         val dto = encryptAccountForApi(updatedAcc, pin, _uiState.value.meta.mainGmail, salt)
@@ -663,6 +859,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 syncResult.onSuccess { serverRow ->
+                    val latest = currentPayload ?: return@onSuccess
                     val syncedHistory = serverRow.history.mapIndexed { idx, h ->
                         PasswordHistoryEntry(
                             id = h.id,
@@ -670,19 +867,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             changedAtMillis = h.changedAtMs
                         )
                     }
-                    syncedAccounts = updated.accounts.map {
+                    val mergedAccounts = latest.accounts.map {
                         if (it.id == accountId) it.copy(history = syncedHistory) else it
                     }
-                    _uiState.update { it.copy(backendConnected = true) }
-                }.onFailure { err ->
-                    showToast("Updated locally (Cloud sync error: ${err.message})")
+                    val syncedPayload = latest.copy(accounts = mergedAccounts, updatedAtMillis = System.currentTimeMillis())
+                    persistUnlockedPayload(syncedPayload, pin)
+                    _uiState.update { it.copy(accounts = syncedPayload.accounts, backendConnected = true) }
                 }
             }
-
-            val finalPayload = updated.copy(accounts = syncedAccounts)
-            persistUnlockedPayload(finalPayload, pin)
-            _uiState.update { it.copy(accounts = finalPayload.accounts) }
-            showToast("New password saved! Previous password moved to History.")
         }
     }
 
@@ -818,7 +1010,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         activePin = newPin
+        cachedLocalKey = null
+        cachedLocalSalt = null
+        cachedRemoteKey = null
+        cachedAuthVerifier = null
         withContext(Dispatchers.IO) {
+            KeystoreHelper.clearAll(getApplication())
             val freshPayload = payload.copy(updatedAtMillis = System.currentTimeMillis())
             currentPayload = freshPayload
             storage.saveEnvelope(CryptoManager.encryptVault(freshPayload, newPin))
@@ -832,8 +1029,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun persistUnlockedPayload(payload: VaultPayload, pin: String) {
         currentPayload = payload
+        val lKey = cachedLocalKey
+        val lSalt = cachedLocalSalt
         viewModelScope.launch(Dispatchers.IO) {
-            val envelope = CryptoManager.encryptVault(payload, pin)
+            val envelope = if (lKey != null && lSalt != null) {
+                CryptoManager.encryptVaultWithKey(payload, lKey, lSalt)
+            } else {
+                CryptoManager.encryptVault(payload, pin)
+            }
             storage.saveEnvelope(envelope)
         }
     }
@@ -844,7 +1047,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         mainGmail: String,
         saltBase64: String
     ): List<VaultAccount> {
-        val key = CryptoManager.deriveKey(pin, mainGmail, saltBase64)
+        val key = cachedRemoteKey?.takeIf { saltBase64 == activeSaltBase64 }
+            ?: CryptoManager.deriveKey(pin, mainGmail, saltBase64)
+        return decryptServerAccountsWithKey(rows, key)
+    }
+
+    private fun decryptServerAccountsWithKey(
+        rows: List<AccountOutDto>,
+        key: SecretKeySpec
+    ): List<VaultAccount> {
         return rows.map { row ->
             val password = CryptoManager.decryptFieldWithKey(row.encryptedPassword, row.passwordIv, key)
             val notes = if (row.encryptedNotes.isNotBlank() && row.notesIv.isNotBlank()) {
@@ -882,7 +1093,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         mainGmail: String,
         saltBase64: String
     ): AccountUpsertDto {
-        val key = CryptoManager.deriveKey(pin, mainGmail, saltBase64)
+        val key = cachedRemoteKey?.takeIf { saltBase64 == activeSaltBase64 }
+            ?: CryptoManager.deriveKey(pin, mainGmail, saltBase64)
         val (encPass, passIv) = CryptoManager.encryptFieldWithKey(acc.password, key)
         val (encNotes, notesIv) = CryptoManager.encryptFieldWithKey(acc.notes, key)
         return AccountUpsertDto(
@@ -1057,11 +1269,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }
             activePin = null
             activeSaltBase64 = null
+            cachedLocalKey = null
+            cachedLocalSalt = null
+            cachedRemoteKey = null
+            cachedAuthVerifier = null
             authToken = null
             currentPayload = null
             withContext(Dispatchers.IO) {
                 storage.deleteAllData()
-                KeystoreHelper.clearBiometricPin(getApplication())
+                KeystoreHelper.clearAll(getApplication())
             }
             _uiState.value = VaultUiState(isSetupComplete = false, isUnlocked = false)
             showToast("Account deleted permanently.")

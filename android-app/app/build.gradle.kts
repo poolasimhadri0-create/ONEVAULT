@@ -9,19 +9,21 @@ android {
     namespace = "com.onevault.app"
     compileSdk = 35
 
-    defaultConfig {
-        applicationId = "com.onevault.app"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        defaultConfig {
+            applicationId = "com.onevault.app"
+            minSdk = 26
+            targetSdk = 35
+            versionCode = 2
+            versionName = "1.0.2"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
+            testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        }
 
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

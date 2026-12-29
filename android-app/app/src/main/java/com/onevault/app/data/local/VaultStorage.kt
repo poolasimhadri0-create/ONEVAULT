@@ -11,7 +11,7 @@ class VaultStorage(private val context: Context) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
-        prettyPrint = true
+        prettyPrint = false
     }
 
     private val vaultFile: File

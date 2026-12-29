@@ -72,139 +72,44 @@ fun Vault3DShieldOrb(
     typingEnergy: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val density = LocalDensity.current.density
-    val infinite = rememberInfiniteTransition(label = "vaultOrb")
-
-    val orbitAngle by infinite.animateFloat(
-        initialValue = -16f,
-        targetValue = 16f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orbitY"
-    )
-    val tiltX by infinite.animateFloat(
-        initialValue = 8f,
-        targetValue = -8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tiltX"
-    )
-    val ringRotation by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ringSpin"
-    )
-    val burstSpin by animateFloatAsState(
-        targetValue = if (isUnlockedBurst) 360f else typingEnergy * 18f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "burstSpin"
-    )
-    val scale by animateFloatAsState(
-        targetValue = when {
-            isUnlockedBurst -> 1.22f
-            isUnlocking -> 1.14f
-            isError -> 0.94f
-            typingEnergy > 0 -> 1f + (typingEnergy.coerceAtMost(6) * 0.025f)
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "orbScale"
-    )
-
     val glowColor = when {
         isError -> VaultColors.ErrorCoral
         isUnlockedBurst || isUnlocking -> VaultColors.EmeraldPrimary
         else -> VaultColors.IndigoAccent
     }
+    val ringColor = when {
+        isError -> VaultColors.ErrorCoral.copy(alpha = 0.65f)
+        typingEnergy > 0 || isUnlocking || isUnlockedBurst -> VaultColors.EmeraldPrimary.copy(alpha = 0.7f)
+        else -> VaultColors.CardBorder
+    }
 
     Box(
-        modifier = modifier.size(136.dp),
+        modifier = modifier.size(92.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Outer rotating halo ring in 3D space
         Box(
             modifier = Modifier
-                .size(if (isUnlockedBurst) 132.dp else 118.dp)
-                .graphicsLayer {
-                    cameraDistance = 14f * density
-                    rotationX = 52f + tiltX
-                    rotationZ = ringRotation + burstSpin
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .border(
-                    width = if (isUnlockedBurst) 3.dp else 2.dp,
-                    brush = Brush.sweepGradient(
-                        listOf(
-                            VaultColors.EmeraldPrimary,
-                            VaultColors.IndigoAccent,
-                            Color.Transparent,
-                            VaultColors.CyanGlow
-                        )
-                    ),
-                    shape = CircleShape
-                )
+                .size(88.dp)
+                .clip(CircleShape)
+                .border(width = 1.5.dp, color = ringColor, shape = CircleShape)
         )
-
-        // Secondary perpendicular 3D gyroscopic ring
         Box(
             modifier = Modifier
-                .size(102.dp)
-                .graphicsLayer {
-                    cameraDistance = 14f * density
-                    rotationY = 60f
-                    rotationZ = -ringRotation
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .border(
-                    width = 1.dp,
-                    color = VaultColors.IndigoAccent.copy(alpha = if (typingEnergy > 0 || isUnlockedBurst) 0.7f else 0.3f),
-                    shape = CircleShape
-                )
-        )
-
-        // Core 3D metallic shield card
-        Box(
-            modifier = Modifier
-                .size(86.dp)
-                .graphicsLayer {
-                    cameraDistance = 16f * density
-                    rotationY = orbitAngle + burstSpin
-                    rotationX = tiltX
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(RoundedCornerShape(26.dp))
+                .size(68.dp)
+                .clip(RoundedCornerShape(22.dp))
                 .background(
                     Brush.linearGradient(
                         listOf(
                             VaultColors.CardElevated,
                             VaultColors.CardSurface,
-                            glowColor.copy(alpha = if (isUnlockedBurst) 0.48f else 0.28f)
+                            glowColor.copy(alpha = 0.28f)
                         )
                     )
                 )
                 .border(
-                    width = if (isUnlockedBurst) 2.dp else 1.5.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            VaultColors.EmeraldPrimary.copy(alpha = 0.9f),
-                            VaultColors.IndigoAccent.copy(alpha = 0.5f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(26.dp)
+                    width = 1.5.dp,
+                    color = if (isError) VaultColors.ErrorCoral else VaultColors.EmeraldPrimary.copy(alpha = 0.75f),
+                    shape = RoundedCornerShape(22.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -216,7 +121,7 @@ fun Vault3DShieldOrb(
                 },
                 contentDescription = "OneVault Security Shield",
                 tint = if (isError) VaultColors.ErrorCoral else VaultColors.EmeraldPrimary,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(32.dp)
             )
         }
     }
@@ -245,20 +150,14 @@ fun Password3DStrengthMeter(password: String, modifier: Modifier = Modifier) {
         else -> VaultColors.EmeraldPrimary
     }
 
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             repeat(4) { idx ->
                 val active = idx < score
-                val barScale by animateFloatAsState(
-                    targetValue = if (active) 1.15f else 1f,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                    label = "bar$idx"
-                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(7.dp)
-                        .graphicsLayer { scaleY = barScale }
+                        .height(6.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (active) activeColor else VaultColors.ObsidianBg)
                         .border(
@@ -360,36 +259,10 @@ fun Vault3DHeroSummaryCard(
     onClickStale: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val density = LocalDensity.current.density
-    val infinite = rememberInfiniteTransition(label = "heroFloat")
-    val gentleTiltY by infinite.animateFloat(
-        initialValue = -2.8f,
-        targetValue = 2.8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "heroTiltY"
-    )
-    val gentleTiltX by infinite.animateFloat(
-        initialValue = 2.0f,
-        targetValue = -2.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(3600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "heroTiltX"
-    )
-
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                cameraDistance = 18f * density
-                rotationY = gentleTiltY
-                rotationX = gentleTiltX
-            }
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.linearGradient(
                     listOf(
@@ -401,15 +274,10 @@ fun Vault3DHeroSummaryCard(
             )
             .border(
                 width = 1.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        VaultColors.EmeraldPrimary.copy(alpha = 0.55f),
-                        VaultColors.IndigoAccent.copy(alpha = 0.35f)
-                    )
-                ),
-                shape = RoundedCornerShape(24.dp)
+                color = VaultColors.EmeraldPrimary.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(22.dp)
             )
-            .padding(18.dp)
+            .padding(16.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(

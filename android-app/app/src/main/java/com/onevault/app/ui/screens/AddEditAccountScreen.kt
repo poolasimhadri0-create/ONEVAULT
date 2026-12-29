@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Casino
@@ -207,6 +210,10 @@ fun AddEditAccountScreen(
                                     value = password,
                                     onValueChange = { password = it },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    ),
                                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                                         fontFamily = FontFamily.Monospace,
@@ -367,6 +374,7 @@ private fun CompactVaultInput(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = VaultColors.TextPrimary),
                     cursorBrush = SolidColor(VaultColors.EmeraldPrimary),
                     modifier = Modifier.fillMaxWidth()

@@ -5,6 +5,7 @@ import com.onevault.app.data.model.VaultPayload
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
@@ -48,6 +49,19 @@ object CryptoManager {
     fun deriveKey(pin: String, mainGmail: String, saltBase64: String): SecretKeySpec =
         deriveKey(pin, mainGmail, Base64.getDecoder().decode(saltBase64))
 
+    fun keyFromBase64(keyBase64: String): SecretKeySpec =
+        SecretKeySpec(Base64.getDecoder().decode(keyBase64), "AES")
+
+    fun keyToBase64(key: SecretKeySpec): String =
+        Base64.getEncoder().encodeToString(key.encoded)
+
+    fun fastPinDigestBase64(pin: String, saltBase64: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(Base64.getDecoder().decode(saltBase64))
+        digest.update(pin.trim().toByteArray(StandardCharsets.UTF_8))
+        return Base64.getEncoder().encodeToString(digest.digest())
+    }
+
     fun deriveAuthVerifier(pin: String, mainGmail: String, saltBase64: String): String {
         val normalizedGmail = mainGmail.trim().lowercase()
         val secret = "auth:${pin.trim()}:$normalizedGmail".toCharArray()
@@ -77,15 +91,12 @@ object CryptoManager {
         return String(plainBytes, StandardCharsets.UTF_8)
     }
 
-    fun encryptVault(
+    fun encryptVaultWithKey(
         payload: VaultPayload,
-        pin: String,
-        existingSalt: ByteArray? = null
+        key: SecretKeySpec,
+        salt: ByteArray
     ): EncryptedVaultEnvelope {
-        val salt = existingSalt ?: ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { secureRandom.nextBytes(it) }
-        val key = deriveKey(pin, payload.mainGmail, salt)
-
         val plainBytes = json.encodeToString(payload).toByteArray(StandardCharsets.UTF_8)
         val cipher = Cipher.getInstance(AES_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
@@ -102,18 +113,30 @@ object CryptoManager {
         )
     }
 
-    fun decryptVault(envelope: EncryptedVaultEnvelope, pin: String): VaultPayload {
+    fun decryptVaultWithKey(envelope: EncryptedVaultEnvelope, key: SecretKeySpec): VaultPayload {
         val decoder = Base64.getDecoder()
-        val salt = decoder.decode(envelope.saltBase64)
         val iv = decoder.decode(envelope.ivBase64)
         val cipherBytes = decoder.decode(envelope.cipherTextBase64)
-
-        val key = deriveKey(pin, envelope.mainGmail, salt)
         val cipher = Cipher.getInstance(AES_TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
         val plainBytes = cipher.doFinal(cipherBytes)
-
         return json.decodeFromString(String(plainBytes, StandardCharsets.UTF_8))
+    }
+
+    fun encryptVault(
+        payload: VaultPayload,
+        pin: String,
+        existingSalt: ByteArray? = null
+    ): EncryptedVaultEnvelope {
+        val salt = existingSalt ?: ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
+        val key = deriveKey(pin, payload.mainGmail, salt)
+        return encryptVaultWithKey(payload, key, salt)
+    }
+
+    fun decryptVault(envelope: EncryptedVaultEnvelope, pin: String): VaultPayload {
+        val salt = Base64.getDecoder().decode(envelope.saltBase64)
+        val key = deriveKey(pin, envelope.mainGmail, salt)
+        return decryptVaultWithKey(envelope, key)
     }
 
     fun generateStrongPassword(length: Int = 14): String {

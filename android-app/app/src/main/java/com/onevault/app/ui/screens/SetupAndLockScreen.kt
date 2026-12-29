@@ -1,12 +1,10 @@
 package com.onevault.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,11 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -177,13 +173,9 @@ fun SetupVaultScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(VaultColors.ObsidianBg, VaultColors.SurfaceDark, VaultColors.ObsidianBg)
-                )
-            )
+            .background(VaultColors.ObsidianBg)
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(horizontal = 20.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(10.dp))
@@ -563,7 +555,6 @@ fun LockVaultScreen(
     onSwitchAccount: () -> Unit
 ) {
     var enteredPin by remember { mutableStateOf("") }
-    val density = LocalDensity.current.density
 
     LaunchedEffect(pinError) {
         if (pinError != null) {
@@ -574,18 +565,14 @@ fun LockVaultScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(VaultColors.ObsidianBg, VaultColors.SurfaceDark, VaultColors.ObsidianBg)
-                )
-            )
-            .padding(24.dp),
+            .background(VaultColors.ObsidianBg)
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = 14.dp)
+            modifier = Modifier.padding(top = 12.dp)
         ) {
             Vault3DShieldOrb(
                 isError = pinError != null,
@@ -593,7 +580,7 @@ fun LockVaultScreen(
                 isUnlockedBurst = isUnlockSuccess,
                 typingEnergy = enteredPin.length
             )
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = if (isUnlockSuccess) "Opening Vault..." else "OneVault Locked",
                 style = MaterialTheme.typography.headlineMedium,
@@ -615,27 +602,12 @@ fun LockVaultScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                repeat(4) { idx ->
+                val dotCount = maxOf(4, enteredPin.length)
+                repeat(dotCount) { idx ->
                     val filled = idx < enteredPin.length
-                    val dotRot by animateFloatAsState(
-                        targetValue = if (filled) 180f else 0f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                        label = "dotFlip$idx"
-                    )
-                    val dotScale by animateFloatAsState(
-                        targetValue = if (filled) 1.22f else 1f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                        label = "dotScale$idx"
-                    )
                     Box(
                         modifier = Modifier
-                            .size(16.dp)
-                            .graphicsLayer {
-                                cameraDistance = 12f * density
-                                rotationY = dotRot
-                                scaleX = dotScale
-                                scaleY = dotScale
-                            }
+                            .size(if (filled) 17.dp else 15.dp)
                             .clip(CircleShape)
                             .background(if (filled) VaultColors.EmeraldPrimary else VaultColors.CardSurface)
                             .border(
@@ -644,16 +616,6 @@ fun LockVaultScreen(
                                 shape = CircleShape
                             )
                     )
-                }
-                if (enteredPin.length > 4) {
-                    repeat(enteredPin.length - 4) {
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(VaultColors.EmeraldPrimary)
-                        )
-                    }
                 }
             }
 
@@ -772,21 +734,21 @@ private fun authChipColors(accent: androidx.compose.ui.graphics.Color = VaultCol
 
 @Composable
 private fun KeypadButton(label: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = VaultColors.CardSurface,
-        border = BorderStroke(1.dp, VaultColors.CardBorder),
-        modifier = Modifier.size(68.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(66.dp)
+            .clip(CircleShape)
+            .background(VaultColors.CardSurface)
+            .border(1.dp, VaultColors.CardBorder, CircleShape)
+            .clickable(onClick = onClick)
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = VaultColors.TextPrimary
-            )
-        }
+        Text(
+            text = label,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = VaultColors.TextPrimary
+        )
     }
 }
 
@@ -796,17 +758,16 @@ private fun KeypadIconButton(
     onClick: () -> Unit,
     icon: @Composable () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        color = VaultColors.CardSurface.copy(alpha = if (enabled) 1f else 0.4f),
-        border = BorderStroke(1.dp, VaultColors.CardBorder),
-        modifier = Modifier.size(68.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(66.dp)
+            .clip(CircleShape)
+            .background(VaultColors.CardSurface.copy(alpha = if (enabled) 1f else 0.4f))
+            .border(1.dp, VaultColors.CardBorder, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            icon()
-        }
+        icon()
     }
 }
 
