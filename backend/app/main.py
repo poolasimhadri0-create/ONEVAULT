@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import os
+import re
 import time
 import uuid
 
@@ -50,6 +51,18 @@ from app.schemas import (
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+_BANK_APP_RE = re.compile(
+    r"\b(hdfc|icici|sbi|axis\s*bank|axisbank|kotak|bank|netbanking|phonepe|paytm|gpay|google\s*pay|paypal|yono|imobile|upi|citibank|hsbc|chase)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_banking_account(category: str, app_name: str) -> bool:
+    if (category or "").strip().lower() == "banking":
+        return True
+    return bool(_BANK_APP_RE.search(app_name or ""))
 
 
 def _ensure_schema_updates() -> None:
@@ -575,7 +588,11 @@ def list_accounts(
         .order_by(desc(VaultAccountModel.updated_at_ms))
     )
     rows = db.scalars(stmt).all()
-    return [_to_account_out(row) for row in rows]
+    return [
+        _to_account_out(row)
+        for row in rows
+        if not _is_banking_account(row.category, row.app_name)
+    ]
 
 
 @app.post("/api/accounts", response_model=AccountOut, status_code=status.HTTP_201_CREATED)
@@ -584,6 +601,11 @@ def create_account(
     current_user: VaultUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if _is_banking_account(body.category, body.app_name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Banking passwords are excluded and cannot be saved.",
+        )
     now = _now_ms()
     account_id = body.id or str(uuid.uuid4())
     existing = db.get(VaultAccountModel, account_id)
@@ -617,6 +639,11 @@ def update_account(
     current_user: VaultUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if _is_banking_account(body.category, body.app_name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Banking passwords are excluded and cannot be saved.",
+        )
     stmt = (
         select(VaultAccountModel)
         .where(
@@ -722,6 +749,8 @@ def bulk_import_accounts(
     )
 
     for item in body.accounts:
+        if _is_banking_account(item.category, item.app_name):
+            continue
         acc_id = item.id or str(uuid.uuid4())
         if acc_id in existing_ids:
             continue

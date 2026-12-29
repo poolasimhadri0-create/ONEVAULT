@@ -420,7 +420,87 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         case 'SAVE_CREDENTIAL': {
           const result = await saveCredentialInternal(msg.payload || {});
+          if (result?.ok) {
+            await chrome.storage.session.remove(['ov_recent_submit', 'ov_staged_user']);
+          }
           sendResponse(result);
+          return;
+        }
+
+        case 'STAGE_USERNAME': {
+          const host = String(msg.hostname || '').toLowerCase();
+          if (OneVaultBankingGuard.isBankingSite(host, msg.url || '', '')) {
+            sendResponse({ ok: false, blockedBanking: true });
+            return;
+          }
+          const username = String(msg.username || '').trim();
+          if (host && username) {
+            await chrome.storage.session.set({
+              ov_staged_user: { hostname: host, username, ts: Date.now() }
+            });
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'GET_STAGED_USERNAME': {
+          const host = String(msg.hostname || '').toLowerCase();
+          const res = await chrome.storage.session.get(['ov_staged_user']);
+          const s = res.ov_staged_user;
+          if (s && s.hostname === host && Date.now() - (s.ts || 0) < 3 * 60 * 1000) {
+            sendResponse({ ok: true, username: s.username });
+          } else {
+            sendResponse({ ok: true, username: '' });
+          }
+          return;
+        }
+
+        case 'STAGE_RECENT_SUBMIT': {
+          const p = msg.payload || {};
+          if (
+            OneVaultBankingGuard.isBankingSite(p.hostname, p.url, p.pageTitle) ||
+            OneVaultBankingGuard.isBankingAccount(p.category, p.appName, p.notes, p.url)
+          ) {
+            sendResponse({ ok: false, blockedBanking: true });
+            return;
+          }
+          if (p.password && String(p.password).length >= 3) {
+            const sess = await getSession();
+            const inferred = inferSiteAppAndCategory(p.hostname, p.pageTitle);
+            const already = sess.unlocked && sess.accounts.some(
+              (a) => a.appName.toLowerCase() === inferred.appName.toLowerCase() &&
+                a.password === p.password &&
+                (!p.username || a.username === p.username || a.gmail === p.username)
+            );
+            if (!already) {
+              await chrome.storage.session.set({
+                ov_recent_submit: { ...p, ts: Date.now() }
+              });
+            }
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'GET_RECENT_SUBMIT': {
+          const host = String(msg.hostname || '').toLowerCase();
+          if (OneVaultBankingGuard.isBankingSite(host, msg.url || '', '')) {
+            sendResponse({ ok: true, pending: null });
+            return;
+          }
+          const res = await chrome.storage.session.get(['ov_recent_submit']);
+          const item = res.ov_recent_submit;
+          if (item && item.hostname === host && Date.now() - (item.ts || 0) < 45 * 1000) {
+            sendResponse({ ok: true, pending: item });
+          } else {
+            sendResponse({ ok: true, pending: null });
+          }
+          return;
+        }
+
+        case 'CLEAR_RECENT_SUBMIT': {
+          await chrome.storage.session.remove(['ov_recent_submit']);
+          sendResponse({ ok: true });
           return;
         }
 

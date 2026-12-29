@@ -12,10 +12,24 @@
   let lastPromptSignature = '';
   let cachedCreds = { username: '', password: '' };
   let activePasswordInput = null;
-  let activeUsernameInput = null;
+  let stagedUsernameFromStep1 = '';
+
+  chrome.runtime.sendMessage({ type: 'GET_STAGED_USERNAME', hostname: location.hostname }, (res) => {
+    if (res?.username) stagedUsernameFromStep1 = res.username;
+  });
+
+  // Also check if a login/signup just redirected here from previous page on same site
+  chrome.runtime.sendMessage(
+    { type: 'GET_RECENT_SUBMIT', hostname: location.hostname, url: location.href },
+    (res) => {
+      if (res?.pending?.password) {
+        showSavePrompt(res.pending.username || '', res.pending.password);
+      }
+    }
+  );
 
   function findBestUsernameField(passInput) {
-    const scope = passInput.form || passInput.closest('div, section, main') || document;
+    const scope = (passInput && (passInput.form || passInput.closest('div, section, main'))) || document;
     const candidates = Array.from(
       scope.querySelectorAll(
         'input[type="email"], input[type="tel"], input[type="text"], input:not([type])'
@@ -29,12 +43,37 @@
   }
 
   function snapshotCredentials(passInput) {
-    if (!passInput || !passInput.value || passInput.value.length < 3) return;
-    const userInput = findBestUsernameField(passInput);
+    const targetPass = passInput || document.querySelector('input[data-ov-pass="1"], input[type="password"]');
+    if (!targetPass || !targetPass.value || targetPass.value.length < 3) return;
+    const userInput = findBestUsernameField(targetPass);
+    const typedUser = (userInput?.value || '').trim();
+    if (typedUser) {
+      stagedUsernameFromStep1 = typedUser;
+      chrome.runtime.sendMessage({
+        type: 'STAGE_USERNAME',
+        hostname: location.hostname,
+        url: location.href,
+        username: typedUser
+      });
+    }
     cachedCreds = {
-      username: (userInput?.value || '').trim(),
-      password: passInput.value
+      username: typedUser || stagedUsernameFromStep1 || '',
+      password: targetPass.value
     };
+  }
+
+  function stageSubmitAcrossNavigation(username, password) {
+    if (!password || password.length < 3) return;
+    chrome.runtime.sendMessage({
+      type: 'STAGE_RECENT_SUBMIT',
+      payload: {
+        hostname: location.hostname,
+        url: location.href,
+        pageTitle: document.title,
+        username,
+        password
+      }
+    });
   }
 
   function removeSavePrompt() {
@@ -42,6 +81,7 @@
       shadowHost.remove();
       shadowHost = null;
     }
+    chrome.runtime.sendMessage({ type: 'CLEAR_RECENT_SUBMIT' });
   }
 
   function removeFillPill() {
@@ -64,10 +104,13 @@
     if (Guard.isBankingSite(location.hostname, location.href, document.title)) return;
     if (!password || password.length < 3) return;
     const sig = `${location.hostname}|${username}|${password}`;
-    if (sig === lastPromptSignature) return;
+    if (sig === lastPromptSignature && shadowHost) return;
     lastPromptSignature = sig;
 
-    removeSavePrompt();
+    if (shadowHost) {
+      shadowHost.remove();
+      shadowHost = null;
+    }
     shadowHost = document.createElement('div');
     shadowHost.id = 'onevault-save-banner-host';
     shadowHost.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;';
@@ -144,8 +187,10 @@
           if (resp?.ok) {
             status.textContent = resp.alreadySaved
               ? 'Already saved in OneVault!'
-              : `Saved ${niceName} & synced to Mobile App!`;
-            setTimeout(removeSavePrompt, 1800);
+              : `Saved ${niceName} to OneVault!`;
+            setTimeout(() => {
+              if (shadowHost) { shadowHost.remove(); shadowHost = null; }
+            }, 1600);
           } else if (resp?.needsUnlock) {
             status.style.color = '#FBBF24';
             status.textContent = 'Queued! Click OneVault icon in Chrome bar & enter PIN to finish saving.';
@@ -230,16 +275,39 @@
     );
   }
 
-  function wirePasswordInputs() {
+  function wireInputs() {
+    // Stage step-1 email/username fields even before password screen appears
+    const emailFields = document.querySelectorAll(
+      'input[type="email"], input[name*="user" i], input[name*="email" i], input[id*="email" i], input[autocomplete="username"]'
+    );
+    emailFields.forEach((uf) => {
+      if (uf.dataset.ovUserWired === '1') return;
+      uf.dataset.ovUserWired = '1';
+      const saveUserStage = () => {
+        const val = (uf.value || '').trim();
+        if (val) {
+          stagedUsernameFromStep1 = val;
+          chrome.runtime.sendMessage({
+            type: 'STAGE_USERNAME',
+            hostname: location.hostname,
+            url: location.href,
+            username: val
+          });
+        }
+      };
+      uf.addEventListener('blur', saveUserStage);
+      uf.addEventListener('change', saveUserStage);
+    });
+
     const passFields = document.querySelectorAll('input[type="password"]');
     passFields.forEach((passInput) => {
       if (passInput.dataset.ovWired === '1') return;
       passInput.dataset.ovWired = '1';
+      passInput.dataset.ovPass = '1';
 
       const userInput = findBestUsernameField(passInput);
       const onFocus = (target) => () => {
         activePasswordInput = passInput;
-        activeUsernameInput = userInput;
         showFillPill(target, passInput);
       };
 
@@ -249,8 +317,13 @@
         userInput.addEventListener('focus', onFocus(userInput));
       }
 
-      passInput.addEventListener('input', () => {
-        snapshotCredentials(passInput);
+      passInput.addEventListener('input', () => snapshotCredentials(passInput));
+      passInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          snapshotCredentials(passInput);
+          stageSubmitAcrossNavigation(cachedCreds.username, cachedCreds.password);
+          showSavePrompt(cachedCreds.username, cachedCreds.password);
+        }
       });
 
       passInput.addEventListener('blur', () => {
@@ -266,22 +339,24 @@
         passInput.form.dataset.ovSubmitWired = '1';
         passInput.form.addEventListener('submit', () => {
           snapshotCredentials(passInput);
+          stageSubmitAcrossNavigation(cachedCreds.username, cachedCreds.password);
           showSavePrompt(cachedCreds.username, cachedCreds.password);
         });
       }
     });
   }
 
-  // Detect SPA button clicks ("Sign up", "Log in", "Create account", "Next")
+  // Detect SPA button clicks ("Sign up", "Log in", "Create", "Next", "Continue")
   document.addEventListener(
     'click',
     (e) => {
       const btn = e.target?.closest('button, [role="button"], input[type="submit"]');
-      if (!btn || !activePasswordInput) return;
+      if (!btn) return;
       const txt = `${btn.textContent || ''} ${btn.value || ''}`.toLowerCase();
       if (/sign\s*up|log\s*in|login|register|create|submit|continue|next|save/.test(txt)) {
         snapshotCredentials(activePasswordInput);
         if (cachedCreds.password.length >= 3) {
+          stageSubmitAcrossNavigation(cachedCreds.username, cachedCreds.password);
           showSavePrompt(cachedCreds.username, cachedCreds.password);
         }
       }
@@ -289,14 +364,14 @@
     true
   );
 
-  // Receive direct Fill / Capture commands from Extension Popup
+  // Receive direct Fill commands from Extension Popup
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (Guard.isBankingSite(location.hostname, location.href, document.title)) {
       sendResponse({ ok: false, blockedBanking: true });
       return;
     }
     if (msg?.type === 'FILL_ACTIVE_TAB') {
-      const passInput = document.querySelector('input[type="password"]');
+      const passInput = document.querySelector('input[data-ov-pass="1"], input[type="password"]');
       if (!passInput) {
         sendResponse({ ok: false, error: 'No password field found on this page.' });
         return;
@@ -308,14 +383,14 @@
     }
   });
 
-  wirePasswordInputs();
+  wireInputs();
   let scanTimer = null;
   const observer = new MutationObserver(() => {
     if (scanTimer) return;
     scanTimer = setTimeout(() => {
       scanTimer = null;
-      wirePasswordInputs();
-    }, 350);
+      wireInputs();
+    }, 300);
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
 })();

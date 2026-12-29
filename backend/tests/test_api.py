@@ -544,3 +544,31 @@ def test_otp_edge_cases_and_bulk_import(client: TestClient):
     listed = client.get("/api/accounts", headers=new_headers).json()
     assert listed[0]["encrypted_password"] == "c2_reencrypted"
     assert listed[0]["history"] == []
+
+    # Banking passwords are strictly blocked on backend
+    bank_res = client.post(
+        "/api/accounts",
+        headers=new_headers,
+        json={
+            "app_name": "HDFC Bank",
+            "category": "Banking",
+            "gmail": "edge@gmail.com",
+            "username": "cust123",
+            "encrypted_password": "c_bank",
+            "password_iv": "iv_bank",
+        },
+    )
+    assert bank_res.status_code == 400
+    bank_name_res = client.post(
+        "/api/accounts",
+        headers=new_headers,
+        json={
+            "app_name": "SBI NetBanking",
+            "category": "Other",
+            "gmail": "edge@gmail.com",
+            "username": "sbiuser",
+            "encrypted_password": "c_bank2",
+            "password_iv": "iv_bank2",
+        },
+    )
+    assert bank_name_res.status_code == 400
