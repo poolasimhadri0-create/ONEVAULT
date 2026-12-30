@@ -211,10 +211,14 @@ def health_check(db: Session = Depends(get_db)):
 
 @app.get("/api/auth/salt", response_model=SaltResponse)
 def get_user_salt(
+    request: Request,
     main_gmail: str | None = Query(default=None, max_length=255),
     phone_number: str | None = Query(default=None, max_length=32),
     db: Session = Depends(get_db),
 ):
+    ip_key = _client_ip(request)
+    _check_rate_limit("salt", ip_key, max_hits=30, window_seconds=300)
+    _record_rate_hit("salt", ip_key, window_seconds=300)
     user = None
     normalized_gmail = (main_gmail or "").strip().lower()
     if normalized_gmail:
@@ -343,11 +347,15 @@ def request_otp(body: OtpRequest, request: Request, db: Session = Depends(get_db
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="No vault found for this account. Please create a new vault first.",
             )
+        otp_pin_key = f"{_client_ip(request)}:{user.main_gmail}"
+        _check_rate_limit("login_fail", otp_pin_key, max_hits=5, window_seconds=900)
         if not body.auth_verifier or not verify_verifier(body.auth_verifier, user.auth_verifier_hash):
+            _record_rate_hit("login_fail", otp_pin_key, window_seconds=900)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Wrong Master PIN. Please check and try again.",
             )
+        _clear_rate_hits("login_fail", otp_pin_key)
         normalized_gmail = user.main_gmail
         if body.channel == "sms":
             if user.phone_number:

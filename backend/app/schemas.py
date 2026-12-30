@@ -67,15 +67,15 @@ class PasswordHistoryOut(BaseModel):
 
 
 class AccountUpsertIn(BaseModel):
-    id: str | None = None
+    id: str | None = Field(default=None, max_length=64)
     app_name: str = Field(min_length=1, max_length=255)
     category: str = Field(default="Other", max_length=64)
     gmail: str = Field(min_length=3, max_length=255)
     username: str = Field(default="", max_length=255)
-    encrypted_password: str = Field(min_length=1)
+    encrypted_password: str = Field(min_length=1, max_length=4096)
     password_iv: str = Field(min_length=4, max_length=64)
-    encrypted_notes: str = ""
-    notes_iv: str = ""
+    encrypted_notes: str = Field(default="", max_length=8192)
+    notes_iv: str = Field(default="", max_length=64)
     created_at_ms: int | None = None
     updated_at_ms: int | None = None
 
@@ -96,30 +96,30 @@ class AccountOut(BaseModel):
 
 
 class BulkImportRequest(BaseModel):
-    accounts: list[AccountUpsertIn]
+    accounts: list[AccountUpsertIn] = Field(max_length=500)
 
 
 class ChangePinHistoryIn(BaseModel):
-    id: str
-    encrypted_password: str = Field(min_length=1)
+    id: str = Field(max_length=64)
+    encrypted_password: str = Field(min_length=1, max_length=4096)
     password_iv: str = Field(min_length=4, max_length=64)
     changed_at_ms: int
 
 
 class ChangePinAccountIn(BaseModel):
-    id: str
-    encrypted_password: str = Field(min_length=1)
+    id: str = Field(max_length=64)
+    encrypted_password: str = Field(min_length=1, max_length=4096)
     password_iv: str = Field(min_length=4, max_length=64)
-    encrypted_notes: str = ""
-    notes_iv: str = ""
-    history: list[ChangePinHistoryIn] = []
+    encrypted_notes: str = Field(default="", max_length=8192)
+    notes_iv: str = Field(default="", max_length=64)
+    history: list[ChangePinHistoryIn] = Field(default_factory=list, max_length=200)
 
 
 class ChangePinRequest(BaseModel):
     current_auth_verifier: str = Field(min_length=16, max_length=256)
     new_auth_verifier: str = Field(min_length=16, max_length=256)
     new_salt_base64: str = Field(min_length=8, max_length=128)
-    accounts: list[ChangePinAccountIn] = []
+    accounts: list[ChangePinAccountIn] = Field(default_factory=list, max_length=1000)
 
 
 class HealthResponse(BaseModel):

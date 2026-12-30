@@ -332,7 +332,7 @@ fun ProfileSettingsScreen(
                         OutlinedTextField(
                             value = newPin,
                             onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) { newPin = it; pinError = null } },
-                            label = { Text("New PIN (4-6 digits)") },
+                            label = { Text("New PIN") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,
@@ -342,7 +342,7 @@ fun ProfileSettingsScreen(
                         OutlinedTextField(
                             value = confirmNewPin,
                             onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) { confirmNewPin = it; pinError = null } },
-                            label = { Text("Confirm New PIN") },
+                            label = { Text("Confirm PIN") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,

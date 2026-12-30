@@ -272,8 +272,8 @@ fun SetupVaultScreen(
                         OutlinedTextField(
                             value = mainGmail,
                             onValueChange = { mainGmail = it; localError = null },
-                            label = { Text("Your 1 Main Gmail *") },
-                            placeholder = { Text("e.g., ravi.personal@gmail.com") },
+                            label = { Text("Gmail") },
+                            placeholder = { Text("name@gmail.com") },
                             leadingIcon = { Icon(Icons.Rounded.MailOutline, contentDescription = null) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -286,8 +286,8 @@ fun SetupVaultScreen(
                         OutlinedTextField(
                             value = phoneNumber,
                             onValueChange = { phoneNumber = it; localError = null },
-                            label = { Text("Mobile Number (SMS OTP) *") },
-                            placeholder = { Text("e.g., 9876543210 or +919876543210") },
+                            label = { Text("Mobile Number") },
+                            placeholder = { Text("9876543210") },
                             leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -299,7 +299,7 @@ fun SetupVaultScreen(
                     OutlinedTextField(
                         value = pin,
                         onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) { pin = it; localError = null } },
-                        label = { Text("Master PIN (4-6 digits) *") },
+                        label = { Text("4-Digit PIN") },
                         leadingIcon = { Icon(Icons.Rounded.Pin, contentDescription = null) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -312,7 +312,7 @@ fun SetupVaultScreen(
                         OutlinedTextField(
                             value = confirmPin,
                             onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) { confirmPin = it; localError = null } },
-                            label = { Text("Confirm Master PIN *") },
+                            label = { Text("Confirm PIN") },
                             leadingIcon = { Icon(Icons.Rounded.Pin, contentDescription = null) },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
@@ -446,7 +446,7 @@ fun SetupVaultScreen(
                     OutlinedTextField(
                         value = otpCode,
                         onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) { otpCode = it; localError = null } },
-                        label = { Text(if (isSms) "Mobile SMS OTP (6 digits)" else "Email OTP (6 digits)") },
+                        label = { Text("Enter OTP") },
                         leadingIcon = {
                             Icon(
                                 if (isSms) Icons.Rounded.Sms else Icons.Rounded.MailOutline,
@@ -596,7 +596,7 @@ fun LockVaultScreen(
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "Enter your 4–6 digit Master PIN",
+                text = "Enter PIN",
                 style = MaterialTheme.typography.labelMedium
             )
             Spacer(modifier = Modifier.height(14.dp))

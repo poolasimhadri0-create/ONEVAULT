@@ -100,6 +100,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private var authToken: String? = null
     private var currentPayload: VaultPayload? = null
     private var backgroundTimestampMillis: Long? = null
+    private var wrongPinAttempts: Int = 0
+    private var pinLockoutUntilMillis: Long = 0L
 
     private var toastJob: Job? = null
     private var clipboardJob: Job? = null
@@ -362,6 +364,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlockWithPin(pin: String) {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs < pinLockoutUntilMillis) {
+            val secLeft = ((pinLockoutUntilMillis - nowMs) / 1000L).coerceAtLeast(1L)
+            _uiState.update { it.copy(isBusy = false, pinError = "Too many wrong PINs. Wait ${secLeft}s.") }
+            return
+        }
         val cleanPin = pin.trim()
         val currentMeta = _uiState.value.meta
         val cleanGmail = currentMeta.mainGmail.trim().lowercase()
@@ -377,7 +385,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     quick.localSaltBase64 == envelope.saltBase64
                 ) {
                     if (!KeystoreHelper.verifyQuickUnlock(quick, cleanPin)) {
-                        _uiState.update { it.copy(isBusy = false, pinError = "Wrong PIN. Please try again.") }
+                        wrongPinAttempts += 1
+                        val msg = if (wrongPinAttempts >= 5) {
+                            pinLockoutUntilMillis = System.currentTimeMillis() + 30_000L
+                            wrongPinAttempts = 0
+                            "Too many wrong PINs. Wait 30s."
+                        } else {
+                            "Wrong PIN. Please try again."
+                        }
+                        _uiState.update { it.copy(isBusy = false, pinError = msg) }
                         return@launch
                     }
                     val decrypted = withContext(Dispatchers.Default) {
@@ -387,6 +403,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     if (decrypted.isSuccess) {
+                        wrongPinAttempts = 0
+                        pinLockoutUntilMillis = 0L
                         val (localKey, payload) = decrypted.getOrThrow()
                         activePin = cleanPin
                         activeSaltBase64 = currentMeta.saltBase64.ifBlank { quick.remoteSaltBase64 }.ifBlank { envelope.saltBase64 }

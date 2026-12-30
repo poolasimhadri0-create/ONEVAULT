@@ -413,7 +413,7 @@ fun VaultHomeScreen(
                     ) {
                         if (state.searchQuery.isEmpty()) {
                             Text(
-                                text = "Search apps, Gmail, bank...",
+                                text = "Search apps or Gmail",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = VaultColors.TextMuted,
                                 maxLines = 1,

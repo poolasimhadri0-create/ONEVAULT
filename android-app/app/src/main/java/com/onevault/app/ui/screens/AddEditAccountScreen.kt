@@ -122,10 +122,10 @@ fun AddEditAccountScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 CompactVaultInput(
-                    label = "App / Website",
+                    label = "App Name",
                     value = appName,
                     onValueChange = { appName = it },
-                    placeholder = "Instagram, Flipkart, HDFC"
+                    placeholder = "Instagram, Flipkart"
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -155,10 +155,10 @@ fun AddEditAccountScreen(
                 }
 
                 CompactVaultInput(
-                    label = "Gmail Used",
+                    label = "Gmail",
                     value = gmail,
                     onValueChange = { gmail = it },
-                    placeholder = "Which Gmail did you use?"
+                    placeholder = "name@gmail.com"
                 )
 
                 if (quickGmails.size > 1) {
@@ -274,7 +274,7 @@ fun AddEditAccountScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Username & Recovery Notes (Optional)",
+                        text = "Username & Notes (Optional)",
                         style = MaterialTheme.typography.labelMedium,
                         color = VaultColors.EmeraldPrimary
                     )
@@ -289,16 +289,16 @@ fun AddEditAccountScreen(
                 AnimatedVisibility(visible = showOptional) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         CompactVaultInput(
-                            label = "Username / Phone",
+                            label = "Username",
                             value = username,
                             onValueChange = { username = it },
-                            placeholder = "@username or 98xxxxxxx"
+                            placeholder = "@username or phone"
                         )
                         CompactVaultInput(
-                            label = "Recovery Hint / Notes",
+                            label = "Notes",
                             value = notes,
                             onValueChange = { notes = it },
-                            placeholder = "Linked phone or backup hint"
+                            placeholder = "Optional note"
                         )
                     }
                 }

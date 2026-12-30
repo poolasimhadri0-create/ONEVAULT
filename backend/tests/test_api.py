@@ -598,3 +598,15 @@ def test_otp_edge_cases_and_bulk_import(client: TestClient):
         },
     )
     assert throttled.status_code == 429
+
+    # Security: Brute-force rate limit also locks /api/auth/otp/request on repeated wrong PINs
+    otp_throttled = client.post(
+        "/api/auth/otp/request",
+        json={
+            "purpose": "login",
+            "channel": "email",
+            "main_gmail": "edge@gmail.com",
+            "auth_verifier": "wrong_verifier_00000000",
+        },
+    )
+    assert otp_throttled.status_code == 429
