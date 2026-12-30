@@ -1,101 +1,184 @@
-import React, { useState } from 'react';
-import { Dices, Eye, EyeOff, Sparkles } from 'lucide-react';
-import { Password3DStrengthMeter } from '../components/Vault3D';
+import React, { useMemo, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  CATEGORIES,
-  generateEasyPassphrase,
-  generateStrongPassword
-} from '../security/cryptoVault';
+  ArrowLeft,
+  ChevronDown,
+  Dices,
+  Eye,
+  EyeOff,
+  Save,
+  ShieldAlert,
+} from 'lucide-react';
+import { CATEGORIES } from '../security/cryptoVault.js';
+import {
+  AnimatedStrengthMeter,
+  SlotMachineGenerator,
+} from '../components/PasswordVisuals.jsx';
+import { BrandAvatar } from '../components/BrandAvatar.jsx';
 
-export function AddEditAccount({ mainGmail, knownGmails, editingAccount, onSave, onCancel }) {
+const SAFE_CATEGORIES = CATEGORIES.filter((c) => c !== 'Banking');
+
+export function AddEditAccount({ mainGmail, knownGmails = [], editingAccount, onSave, onCancel }) {
+  const isEditing = Boolean(editingAccount);
+  const initialCategory =
+    editingAccount?.category && SAFE_CATEGORIES.includes(editingAccount.category)
+      ? editingAccount.category
+      : 'Social';
+
   const [appName, setAppName] = useState(editingAccount?.appName || '');
-  const [category, setCategory] = useState(editingAccount?.category || 'Other');
+  const [category, setCategory] = useState(initialCategory);
   const [gmail, setGmail] = useState(editingAccount?.gmail || mainGmail || '');
   const [username, setUsername] = useState(editingAccount?.username || '');
   const [password, setPassword] = useState(editingAccount?.password || '');
   const [notes, setNotes] = useState(editingAccount?.notes || '');
-  const [showPass, setShowPass] = useState(true);
-
-  const quickGmails = Array.from(
-    new Set([mainGmail, ...knownGmails].map((g) => (g || '').trim().toLowerCase()).filter(Boolean))
+  const [showPassword, setShowPassword] = useState(true);
+  const [showGenerator, setShowGenerator] = useState(!isEditing);
+  const [showExtras, setShowExtras] = useState(
+    Boolean(editingAccount?.username || editingAccount?.notes)
   );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleSubmit = (e) => {
+  const blockedBankHint = useMemo(() => {
+    const low = `${appName} ${notes}`.toLowerCase();
+    return /\b(bank|hdfc|icici|sbi|axis|kotak|upi|credit card|debit card|netbanking)\b/.test(low);
+  }, [appName, notes]);
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    onSave({
-      id: editingAccount?.id,
-      appName,
-      category,
-      gmail,
-      username,
-      password,
-      notes
-    });
+    setError('');
+    if (!appName.trim()) {
+      setError('Enter an App Name.');
+      return;
+    }
+    if (!gmail.trim()) {
+      setError('Enter the Gmail associated with this account.');
+      return;
+    }
+    if (!password) {
+      setError('Enter or generate a Password.');
+      return;
+    }
+    if (blockedBankHint) {
+      setError('Banking and payment accounts cannot be saved in OneVault.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await onSave({
+        id: editingAccount?.id,
+        appName: appName.trim(),
+        category,
+        gmail: gmail.trim().toLowerCase(),
+        username: username.trim(),
+        password,
+        notes: notes.trim(),
+      });
+    } catch (err) {
+      setError(err?.message || 'Could not save account.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="h-full overflow-y-auto vault-scroll p-4 sm:p-5 space-y-4 pb-10">
-      <div>
-        <h1 className="text-xl font-bold text-[#F3F6FC]">
-          {editingAccount ? `Edit ${editingAccount.appName}` : 'Save New Account'}
-        </h1>
-        <p className="text-xs text-[#94A3B8]">
-          Save it once here — never waste time with Forgot Password &amp; OTP again.
-        </p>
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-4 pb-6"
+    >
+      {/* Top header */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="min-h-[44px] px-3 rounded-2xl bg-[#0D1326]/85 border border-white/10 text-xs font-semibold text-[#F3F6FC] inline-flex items-center gap-1.5 hover:border-white/25 cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4 text-[#2EE59D]" />
+          Back
+        </button>
+
+        <div className="flex items-center gap-2.5">
+          <BrandAvatar appName={appName || 'New'} category={category} size="md" />
+          <h1 className="font-heading text-base font-bold text-[#F3F6FC]">
+            {isEditing ? 'Edit Account' : 'Save Password'}
+          </h1>
+        </div>
       </div>
 
-      <div className="rounded-3xl bg-[#151E32]/90 border border-[#283655] p-4 space-y-3.5">
-        <div>
-          <label className="block text-xs text-[#94A3B8] mb-1">App / Website Name *</label>
+      {/* Main glass card */}
+      <div className="glass-card rounded-[24px] p-5 space-y-4">
+        {/* App Name */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold text-[#F3F6FC]">
+            App Name
+          </label>
           <input
             type="text"
+            required
             value={appName}
-            onChange={(e) => setAppName(e.target.value)}
-            placeholder="e.g., Instagram, Flipkart, HDFC"
-            className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] text-sm text-[#F3F6FC] focus:outline-none focus:border-[#2EE59D]"
+            onChange={(e) => {
+              setAppName(e.target.value);
+              setError('');
+            }}
+            placeholder="Instagram, GitHub, Amazon..."
+            className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#070B14]/85 border border-white/12 text-sm text-[#F3F6FC] placeholder:text-[#64748B] focus:outline-none focus:border-[#2EE59D]"
           />
         </div>
 
-        <div>
-          <label className="block text-xs text-[#94A3B8] mb-1.5">Category</label>
-          <div className="flex gap-1.5 overflow-x-auto pb-1 whitespace-nowrap">
-            {CATEGORIES.filter((c) => c !== 'Banking').map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={`px-3 py-1 rounded-xl text-xs font-medium border transition cursor-pointer ${
-                  category === cat
-                    ? 'bg-[#2EE59D]/20 text-[#2EE59D] border-[#2EE59D]/60'
-                    : 'bg-[#070B14]/70 text-[#94A3B8] border-[#283655]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+        {/* Category (NO Banking) */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold text-[#F3F6FC]">
+            Category
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {SAFE_CATEGORIES.map((cat) => {
+              const active = category === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategory(cat)}
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    active
+                      ? 'bg-[#2EE59D]/18 border-[#2EE59D]/65 text-[#2EE59D]'
+                      : 'bg-[#070B14]/75 border-white/10 text-[#94A3B8] hover:text-[#F3F6FC]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div>
-          <label className="block text-xs text-[#94A3B8] mb-1">Gmail Used *</label>
+        {/* Gmail */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold text-[#F3F6FC]">
+            Gmail
+          </label>
           <input
             type="email"
+            required
             value={gmail}
-            onChange={(e) => setGmail(e.target.value)}
-            placeholder="Which Gmail did you use?"
-            className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] text-sm text-[#F3F6FC] focus:outline-none focus:border-[#2EE59D]"
+            onChange={(e) => {
+              setGmail(e.target.value);
+              setError('');
+            }}
+            placeholder="name@gmail.com"
+            className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#070B14]/85 border border-white/12 text-sm text-[#F3F6FC] placeholder:text-[#64748B] focus:outline-none focus:border-[#38BDF8]"
           />
-          {quickGmails.length > 0 && (
-            <div className="flex gap-1.5 overflow-x-auto pt-2 whitespace-nowrap">
-              {quickGmails.map((g) => (
+          {knownGmails.length > 1 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {knownGmails.slice(0, 4).map((g) => (
                 <button
                   key={g}
                   type="button"
                   onClick={() => setGmail(g)}
-                  className={`px-2.5 py-1 rounded-lg text-xs border transition cursor-pointer ${
-                    gmail.toLowerCase() === g
-                      ? 'bg-[#6C8CFF]/25 text-[#F3F6FC] border-[#6C8CFF]'
-                      : 'bg-[#070B14]/60 text-[#94A3B8] border-[#283655]'
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                    gmail.toLowerCase() === g.toLowerCase()
+                      ? 'bg-[#38BDF8]/18 border-[#38BDF8]/60 text-[#38BDF8]'
+                      : 'bg-[#070B14]/65 border-white/10 text-[#94A3B8] hover:text-[#F3F6FC]'
                   }`}
                 >
                   {g}
@@ -105,81 +188,142 @@ export function AddEditAccount({ mainGmail, knownGmails, editingAccount, onSave,
           )}
         </div>
 
-        <div>
-          <label className="block text-xs text-[#94A3B8] mb-1">Username / Phone (optional)</label>
-          <input
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="@username or 98xxxxxxx"
-            className="w-full px-3.5 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] text-sm text-[#F3F6FC] focus:outline-none focus:border-[#2EE59D]"
-          />
-        </div>
+        {/* Password + Reveal + Generator toggle */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <label className="block text-xs font-semibold text-[#F3F6FC]">
+              Password
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowGenerator((v) => !v)}
+              className="text-xs font-semibold text-[#38BDF8] hover:text-[#2EE59D] inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Dices className="w-3.5 h-3.5" />
+              {showGenerator ? 'Hide Generator' : 'Generate'}
+            </button>
+          </div>
 
-        <div>
-          <label className="block text-xs text-[#94A3B8] mb-1">Password *</label>
           <div className="relative">
             <input
-              type={showPass ? 'text' : 'password'}
+              type={showPassword ? 'text' : 'password'}
+              required
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter or generate password"
-              className="w-full pl-3.5 pr-10 py-2.5 rounded-2xl bg-[#070B14]/70 border border-[#283655] font-mono text-sm text-[#F3F6FC] focus:outline-none focus:border-[#2EE59D] focus:shadow-[0_0_20px_rgba(46,229,157,0.2)] transition"
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setError('');
+              }}
+              placeholder="Enter or roll password"
+              className="w-full min-h-[48px] pl-3.5 pr-12 rounded-2xl bg-[#070B14]/85 border border-white/12 font-mono text-sm text-[#F3F6FC] placeholder:font-sans placeholder:text-[#64748B] focus:outline-none focus:border-[#2EE59D]"
             />
             <button
               type="button"
-              onClick={() => setShowPass((s) => !s)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#F3F6FC] cursor-pointer"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl flex items-center justify-center text-[#94A3B8] hover:text-[#F3F6FC] cursor-pointer"
             >
-              {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </div>
-          <Password3DStrengthMeter password={password} />
-          <div className="grid grid-cols-2 gap-2 mt-2">
-            <button
-              type="button"
-              onClick={() => setPassword(generateStrongPassword())}
-              className="py-2 rounded-xl border border-[#2EE59D]/50 text-xs font-medium text-[#2EE59D] inline-flex items-center justify-center gap-1.5 hover:bg-[#2EE59D]/10 cursor-pointer"
-            >
-              <Dices className="w-3.5 h-3.5" />
-              Strong Random
-            </button>
-            <button
-              type="button"
-              onClick={() => setPassword(generateEasyPassphrase())}
-              className="py-2 rounded-xl border border-[#6C8CFF]/50 text-xs font-medium text-[#F3F6FC] inline-flex items-center justify-center gap-1.5 hover:bg-[#6C8CFF]/10 cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#6C8CFF]" />
-              Easy Phrase
-            </button>
+
+          <AnimatedStrengthMeter password={password} />
+
+          <AnimatePresence>
+            {showGenerator && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.22 }}
+                className="overflow-hidden pt-1"
+              >
+                <SlotMachineGenerator
+                  onSelect={(generated) => {
+                    setPassword(generated);
+                    setShowPassword(true);
+                    setError('');
+                  }}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Collapsible Username & Notes */}
+        <div className="pt-1 border-t border-white/10">
+          <button
+            type="button"
+            onClick={() => setShowExtras((v) => !v)}
+            className="w-full min-h-[44px] flex items-center justify-between text-xs font-semibold text-[#94A3B8] hover:text-[#F3F6FC] cursor-pointer"
+          >
+            <span>Optional: Username & Notes</span>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform ${showExtras ? 'rotate-180 text-[#2EE59D]' : ''}`}
+            />
+          </button>
+
+          <AnimatePresence>
+            {showExtras && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2 }}
+                className="overflow-hidden space-y-3 pt-2"
+              >
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#F3F6FC]">
+                    Username
+                  </label>
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="@handle or login ID"
+                    className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#070B14]/85 border border-white/12 text-sm text-[#F3F6FC] placeholder:text-[#64748B] focus:outline-none focus:border-[#38BDF8]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#F3F6FC]">
+                    Notes
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={notes}
+                    onChange={(e) => {
+                      setNotes(e.target.value);
+                      setError('');
+                    }}
+                    placeholder="Encrypted recovery notes..."
+                    className="w-full p-3.5 rounded-2xl bg-[#070B14]/85 border border-white/12 text-sm text-[#F3F6FC] placeholder:text-[#64748B] focus:outline-none focus:border-[#8B5CF6]"
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {blockedBankHint && (
+          <div className="rounded-2xl bg-[#FB7185]/12 border border-[#FB7185]/40 p-3 flex items-start gap-2 text-xs text-[#FB7185]">
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>Banking and financial passwords are excluded from OneVault by policy.</span>
           </div>
-        </div>
+        )}
 
-        <div>
-          <label className="block text-xs text-[#94A3B8] mb-1">Recovery Hint / Notes</label>
-          <textarea
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="e.g., Linked to Jio number / 2FA backup"
-            className="w-full px-3.5 py-2 rounded-2xl bg-[#070B14]/70 border border-[#283655] text-sm text-[#F3F6FC] focus:outline-none focus:border-[#2EE59D]"
-          />
-        </div>
-      </div>
+        {error && (
+          <p className="rounded-xl bg-[#FB7185]/12 border border-[#FB7185]/35 px-3 py-2 text-xs font-medium text-[#FB7185]">
+            {error}
+          </p>
+        )}
 
-      <div className="grid grid-cols-3 gap-2.5">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="py-3 rounded-2xl border border-[#283655] text-xs font-semibold text-[#94A3B8] hover:text-[#F3F6FC] cursor-pointer"
-        >
-          Cancel
-        </button>
         <button
           type="submit"
-          className="col-span-2 py-3 rounded-2xl bg-[#2EE59D] hover:bg-[#25cf8d] text-[#06291C] text-sm font-bold cursor-pointer"
+          disabled={saving || blockedBankHint}
+          className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-[#2EE59D] to-[#38BDF8] hover:brightness-105 disabled:opacity-50 text-[#05070F] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#2EE59D]/20"
         >
-          {editingAccount ? 'Update Account' : 'Encrypt & Save'}
+          <Save className="w-4 h-4" />
+          {saving ? 'Encrypting & Saving...' : isEditing ? 'Save Changes' : 'Encrypt & Save'}
         </button>
       </div>
     </form>

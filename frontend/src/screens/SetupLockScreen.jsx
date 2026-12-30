@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowLeft,
   Delete,
   Fingerprint,
@@ -488,13 +490,12 @@ export function LockVaultScreen({
   onSwitchAccount
 }) {
   const [pin, setPin] = useState('');
-  const [pressedDigit, setPressedDigit] = useState(null);
-  const keyStateRef = useRef({ pin: '', isBusy: false, onUnlockPin });
+  const [wrongCount, setWrongCount] = useState(0);
+  const [lockoutLeft, setLockoutLeft] = useState(0);
+  const keyStateRef = useRef({ pin: '', isBusy: false, lockoutLeft: 0, onUnlockPin });
 
   const appendDigit = (d) => {
-    if (isBusy || pin.length >= 6) return;
-    setPressedDigit(d);
-    setTimeout(() => setPressedDigit(null), 140);
+    if (isBusy || lockoutLeft > 0 || pin.length >= 6) return;
     const next = pin + d;
     setPin(next);
     if (next.length === 4) {
@@ -503,10 +504,11 @@ export function LockVaultScreen({
   };
 
   const handleBackspace = () => {
+    if (lockoutLeft > 0) return;
     setPin((prev) => prev.slice(0, -1));
   };
 
-  keyStateRef.current = { pin, isBusy, onUnlockPin, appendDigit, handleBackspace };
+  keyStateRef.current = { pin, isBusy, lockoutLeft, onUnlockPin, appendDigit, handleBackspace };
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -515,7 +517,7 @@ export function LockVaultScreen({
         state.appendDigit(e.key);
       } else if (e.key === 'Backspace') {
         state.handleBackspace();
-      } else if (e.key === 'Enter' && state.pin.length >= 4 && !state.isBusy) {
+      } else if (e.key === 'Enter' && state.pin.length >= 4 && !state.isBusy && state.lockoutLeft === 0) {
         state.onUnlockPin(state.pin);
       }
     };
@@ -524,43 +526,71 @@ export function LockVaultScreen({
   }, []);
 
   useEffect(() => {
-    if (pinError) {
-      setPin('');
-    }
+    if (!pinError) return;
+    setPin('');
+    setWrongCount((prev) => {
+      const next = prev + 1;
+      if (next >= 5) {
+        setLockoutLeft(30);
+        return 0;
+      }
+      return next;
+    });
   }, [pinError]);
 
+  useEffect(() => {
+    if (lockoutLeft <= 0) return undefined;
+    const t = setInterval(() => {
+      setLockoutLeft((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [lockoutLeft]);
+
+  const isErrorState = Boolean(pinError) || lockoutLeft > 0;
+
   return (
-    <div className="h-full overflow-y-auto vault-scroll p-6 flex flex-col justify-between animate-vault-enter">
-      <div className="text-center space-y-2 pt-3">
+    <motion.div
+      initial={{ opacity: 0, scale: 0.98 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+      className="h-full overflow-y-auto vault-scroll px-5 py-5 flex flex-col justify-between"
+    >
+      <div className="text-center space-y-1.5 pt-1">
         <Vault3DShieldOrb
-          isError={Boolean(pinError)}
+          isError={isErrorState}
           isUnlocking={isBusy}
           typingEnergy={pin.length}
         />
-        <h1 className="text-2xl font-bold text-[#F3F6FC]">OneVault Locked</h1>
-        <p className="text-xs font-medium text-[#2EE59D]">{mainGmail}</p>
+        <h1 className="font-display text-2xl font-bold tracking-tight text-[#F4F7FF]">
+          OneVault Locked
+        </h1>
+        <p className="text-xs font-medium text-[#2EE59D] truncate px-4">
+          {mainGmail || 'vault@onevault.app'}
+        </p>
       </div>
 
-      <div className="space-y-4 my-4">
-        <p className="text-center text-xs text-[#94A3B8]">
-          Enter your 4–6 digit Master PIN (keyboard or tap)
-        </p>
+      <div className="space-y-4 my-3">
+        <p className="text-center text-xs text-[#94A3B8]">Enter 4-Digit PIN</p>
 
-        <div className={`flex justify-center gap-3.5 perspective-1200 ${pinError ? 'animate-pin-shake' : ''}`}>
+        <motion.div
+          key={pinError || 'ok'}
+          animate={pinError ? { x: [0, -10, 10, -7, 7, 0] } : { x: 0 }}
+          transition={{ duration: 0.36 }}
+          className="flex justify-center gap-4"
+        >
           {[0, 1, 2, 3].map((idx) => {
             const filled = idx < pin.length;
             return (
-              <span
+              <motion.span
                 key={idx}
-                style={{
-                  transform: filled ? 'rotateY(180deg) scale(1.18)' : 'rotateY(0deg) scale(1)'
-                }}
-                className={`w-4 h-4 rounded-full border-2 transition-all duration-300 preserve-3d ${
+                animate={{ scale: filled ? 1.2 : 1 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+                className={`w-4 h-4 rounded-full border-2 transition-colors ${
                   filled
-                    ? 'bg-[#2EE59D] border-[#2EE59D] shadow-[0_0_16px_rgba(46,229,157,0.85)]'
-                    : pinError
-                      ? 'border-[#FB7185]/80 bg-[#FB7185]/15'
-                      : 'border-[#2EE59D]/50 bg-[#151E32]'
+                    ? 'bg-[#2EE59D] border-[#2EE59D] shadow-[0_0_18px_rgba(46,229,157,0.85)]'
+                    : isErrorState
+                      ? 'border-[#FB7185] bg-[#FB7185]/20 shadow-[0_0_14px_rgba(251,113,133,0.45)]'
+                      : 'border-[#2EE59D]/45 bg-[#10182E]'
                 }`}
               />
             );
@@ -569,74 +599,80 @@ export function LockVaultScreen({
             Array.from({ length: pin.length - 4 }).map((_, i) => (
               <span
                 key={`extra-${i}`}
-                className="w-4 h-4 rounded-full bg-[#2EE59D] border-2 border-[#2EE59D] shadow-[0_0_14px_rgba(46,229,157,0.8)] scale-110 transition-transform"
+                className="w-4 h-4 rounded-full bg-[#2EE59D] border-2 border-[#2EE59D] shadow-[0_0_16px_rgba(46,229,157,0.8)]"
               />
             ))}
-        </div>
+        </motion.div>
 
-        <p className="text-center text-xs text-[#FB7185] min-h-4 font-medium">{pinError || ''}</p>
+        {lockoutLeft > 0 ? (
+          <div className="rounded-2xl bg-[#FB7185]/12 border border-[#FB7185]/45 px-3 py-2 text-xs text-[#FB7185] flex items-center justify-center gap-2 font-medium">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            Too many wrong PIN attempts. Wait {lockoutLeft}s.
+          </div>
+        ) : (
+          <p className="text-center text-xs text-[#FB7185] min-h-4 font-medium">
+            {pinError || (wrongCount > 0 ? `${5 - wrongCount} attempts left before 30s lockout` : '')}
+          </p>
+        )}
 
-        <div className="grid grid-cols-3 gap-3 max-w-[250px] mx-auto perspective-1200">
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => {
-            const isPressed = pressedDigit === digit;
-            return (
-              <button
-                key={digit}
-                type="button"
-                onClick={() => appendDigit(digit)}
-                style={{
-                  transform: isPressed ? 'translateZ(-8px) scale(0.92)' : 'translateZ(0px) scale(1)'
-                }}
-                className={`h-14 rounded-2xl border text-lg font-semibold transition-all duration-150 cursor-pointer ${
-                  isPressed
-                    ? 'bg-[#2EE59D]/20 border-[#2EE59D] text-[#2EE59D] shadow-[0_0_20px_rgba(46,229,157,0.4)]'
-                    : 'bg-[#151E32] hover:bg-[#1D2842] border-[#283655] hover:border-[#2EE59D]/60 text-[#F3F6FC] shadow-[0_6px_16px_rgba(0,0,0,0.3)]'
-                }`}
-              >
-                {digit}
-              </button>
-            );
-          })}
-          <button
+        <div className="grid grid-cols-3 gap-3 max-w-[264px] mx-auto">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+            <motion.button
+              key={digit}
+              type="button"
+              disabled={lockoutLeft > 0 || isBusy}
+              whileTap={{ scale: 0.91 }}
+              onClick={() => appendDigit(digit)}
+              className="min-h-[56px] rounded-[18px] ov-glass hover:border-[#2EE59D]/60 text-lg font-mono-code font-bold text-[#F4F7FF] disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              {digit}
+            </motion.button>
+          ))}
+          <motion.button
             type="button"
-            disabled={!fingerprintReady || isBusy}
+            disabled={!fingerprintReady || isBusy || lockoutLeft > 0}
+            whileTap={{ scale: 0.91 }}
             onClick={onUnlockFingerprint}
-            title={fingerprintReady ? 'Unlock with Fingerprint' : 'Enable Fingerprint in Settings'}
-            className={`h-14 rounded-2xl bg-[#151E32] border border-[#283655] flex items-center justify-center transition ${
+            title={fingerprintReady ? 'Unlock with Fingerprint' : 'Enable Fingerprint in Profile'}
+            className={`min-h-[56px] rounded-[18px] ov-glass flex items-center justify-center transition ${
               fingerprintReady
-                ? 'hover:bg-[#1D2842] hover:border-[#2EE59D]/60 text-[#2EE59D] cursor-pointer'
+                ? 'hover:border-[#2EE59D]/65 text-[#2EE59D] cursor-pointer'
                 : 'opacity-35 text-[#64748B] cursor-not-allowed'
             }`}
             aria-label="Fingerprint Unlock"
           >
             <Fingerprint className="w-5 h-5" />
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            disabled={lockoutLeft > 0 || isBusy}
+            whileTap={{ scale: 0.91 }}
             onClick={() => appendDigit('0')}
-            className="h-14 rounded-2xl bg-[#151E32] hover:bg-[#1D2842] active:scale-95 border border-[#283655] hover:border-[#2EE59D]/60 text-lg font-semibold text-[#F3F6FC] transition cursor-pointer"
+            className="min-h-[56px] rounded-[18px] ov-glass hover:border-[#2EE59D]/60 text-lg font-mono-code font-bold text-[#F4F7FF] disabled:opacity-40 transition-colors cursor-pointer"
           >
             0
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            disabled={lockoutLeft > 0}
+            whileTap={{ scale: 0.91 }}
             onClick={handleBackspace}
-            className="h-14 rounded-2xl bg-[#151E32] hover:bg-[#1D2842] active:scale-95 border border-[#283655] flex items-center justify-center text-[#94A3B8] hover:text-[#F3F6FC] transition cursor-pointer"
+            className="min-h-[56px] rounded-[18px] ov-glass flex items-center justify-center text-[#94A3B8] hover:text-[#F4F7FF] cursor-pointer"
             aria-label="Backspace"
           >
             <Delete className="w-5 h-5" />
-          </button>
+          </motion.button>
         </div>
       </div>
 
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <button
           type="button"
-          disabled={pin.length < 4 || isBusy}
+          disabled={pin.length < 4 || isBusy || lockoutLeft > 0}
           onClick={() => onUnlockPin(pin)}
-          className="w-full py-3 rounded-2xl bg-[#2EE59D] disabled:opacity-40 text-[#06291C] font-bold text-sm transition cursor-pointer"
+          className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-[#2EE59D] to-[#10B981] disabled:opacity-40 text-[#05261A] font-display font-bold text-sm shadow-[0_10px_28px_rgba(46,229,157,0.3)] cursor-pointer"
         >
-          {isBusy ? 'Decrypting...' : 'Unlock Vault'}
+          {isBusy ? 'Unlocking Vault...' : 'Unlock Vault'}
         </button>
 
         {fingerprintReady && (
@@ -644,21 +680,21 @@ export function LockVaultScreen({
             type="button"
             disabled={isBusy}
             onClick={onUnlockFingerprint}
-            className="w-full py-2.5 rounded-2xl border border-[#2EE59D]/55 bg-[#2EE59D]/10 hover:bg-[#2EE59D]/18 text-[#2EE59D] font-semibold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer"
+            className="w-full min-h-[44px] rounded-2xl border border-[#2EE59D]/45 bg-[#2EE59D]/10 hover:bg-[#2EE59D]/18 text-[#2EE59D] font-semibold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer"
           >
             <Fingerprint className="w-4 h-4" />
-            Unlock with Fingerprint / Biometric
+            Unlock with Fingerprint
           </button>
         )}
 
         <button
           type="button"
           onClick={onSwitchAccount}
-          className="w-full py-1.5 text-xs text-[#94A3B8] hover:text-[#F3F6FC] transition cursor-pointer"
+          className="w-full min-h-[38px] text-xs text-[#94A3B8] hover:text-[#F4F7FF] transition cursor-pointer"
         >
-          Switch Main Gmail / Login Different Vault
+          Switch Account / Login with OTP
         </button>
       </div>
-    </div>
+    </motion.div>
   );
 }

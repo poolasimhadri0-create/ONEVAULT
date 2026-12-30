@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Cloud, Maximize2, PlusCircle, Shield, Smartphone, User } from 'lucide-react';
-import { Vault3DBackground, Vault3DUnlockTransition } from './components/Vault3D';
+import { CheckCircle2, Eye, Maximize2, Smartphone } from 'lucide-react';
+import { FloatingGlassDock, Vault3DBackground, Vault3DUnlockTransition } from './components/Vault3D';
+import { PREVIEW_FAKE_ACCOUNTS, PREVIEW_SAMPLE_META } from './design/tokens';
+import { ParticleBurst } from './components/PasswordVisuals.jsx';
 import { AccountDetail } from './screens/AccountDetail';
 import { AddEditAccount } from './screens/AddEditAccount';
 import { BackupSync } from './screens/BackupSync';
 import { ProfileSettings } from './screens/ProfileSettings';
-import { LockVaultScreen, SetupVaultScreen } from './screens/SetupLockScreen';
+import { LockVaultScreen } from './screens/SetupLockScreen';
+import { SetupVaultScreen } from './screens/SetupVaultScreen.jsx';
 import { VaultHome } from './screens/VaultHome';
 import { VaultApi } from './security/apiClient';
 import {
@@ -56,11 +59,19 @@ export default function App() {
   const [wideMode, setWideMode] = useState(false);
   const [fingerprintReady, setFingerprintReady] = useState(() => hasRegisteredFingerprint());
   const [unlockBurstMethod, setUnlockBurstMethod] = useState(null);
+  const [previewMode, setPreviewMode] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const p = new URLSearchParams(window.location.search).get('preview');
+    return p === 'pin' || p === 'home' ? p : null;
+  });
 
   const [toast, setToast] = useState(null);
+  const [burstKey, setBurstKey] = useState(0);
   const [clipboardSecondsLeft, setClipboardSecondsLeft] = useState(0);
   const toastTimerRef = useRef(null);
   const clipTimerRef = useRef(null);
+
+  const triggerBurst = () => setBurstKey((k) => k + 1);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -83,6 +94,31 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [isUnlocked, meta.autoLockSeconds]);
+
+  // Idle inactivity auto-lock timer (defaults to 60s when > 0)
+  useEffect(() => {
+    if (!isUnlocked) return undefined;
+    const timeoutSeconds = meta.autoLockSeconds ?? 60;
+    if (timeoutSeconds <= 0) return undefined;
+
+    let idleTimer = null;
+    const resetIdleTimer = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        handleLock();
+        showToast('Vault locked after inactivity.');
+      }, timeoutSeconds * 1000);
+    };
+
+    const events = ['pointerdown', 'keydown', 'mousemove', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, resetIdleTimer, { passive: true }));
+    resetIdleTimer();
+
+    return () => {
+      window.clearTimeout(idleTimer);
+      events.forEach((ev) => window.removeEventListener(ev, resetIdleTimer));
+    };
   }, [isUnlocked, meta.autoLockSeconds]);
 
   const decryptServerAccounts = async (rows, pin, mainGmail, saltBase64) => {
@@ -567,6 +603,7 @@ export default function App() {
     }
 
     await persistLocalCache(next);
+    triggerBurst();
     showToast('New password saved! Previous password moved to History.');
   };
 
@@ -705,6 +742,7 @@ export default function App() {
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(value).catch(() => {});
     }
+    triggerBurst();
     if (!sensitive) {
       showToast(`${label} copied!`);
       return;
@@ -728,6 +766,7 @@ export default function App() {
 
   const handleExportBackup = async () => {
     if (!payload || !activePinRef.current) return;
+    triggerBurst();
     const envelope = await encryptVault(payload, activePinRef.current);
     const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -805,43 +844,135 @@ export default function App() {
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) || null;
   const editingAccount = accounts.find((a) => a.id === editingAccountId) || null;
 
+  const previewFiltered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return PREVIEW_FAKE_ACCOUNTS.filter((acc) => {
+      const matchSearch =
+        !q ||
+        acc.appName.toLowerCase().includes(q) ||
+        acc.gmail.toLowerCase().includes(q) ||
+        (acc.username || '').toLowerCase().includes(q);
+      const matchGmail = !selectedGmail || acc.gmail.toLowerCase() === selectedGmail.toLowerCase();
+      const matchCat = !selectedCategory || acc.category === selectedCategory;
+      const matchStale = !staleOnly || isAccountStale(acc);
+      return matchSearch && matchGmail && matchCat && matchStale;
+    });
+  }, [searchQuery, selectedGmail, selectedCategory, staleOnly]);
+
+  const previewGmails = useMemo(
+    () => Array.from(new Set(PREVIEW_FAKE_ACCOUNTS.map((a) => a.gmail.toLowerCase()))).sort(),
+    []
+  );
+
   return (
-    <div className="relative min-h-screen bg-[#060913] text-[#F3F6FC] flex flex-col items-center justify-center p-0 sm:p-4">
+    <div className="relative min-h-screen bg-[#05070F] text-[#F4F7FF] flex flex-col items-center justify-center p-0 sm:p-4">
       <Vault3DBackground />
       {unlockBurstMethod && (
         <Vault3DUnlockTransition
-          mainGmail={meta.mainGmail}
+          mainGmail={previewMode ? PREVIEW_SAMPLE_META.mainGmail : meta.mainGmail}
           method={unlockBurstMethod}
         />
       )}
 
-      {/* Desktop View Toggle */}
+      {/* Desktop View & Phase 1 Preview Switcher */}
       <div className="hidden sm:flex items-center gap-2 mb-3 z-10">
         <button
           type="button"
           onClick={() => setWideMode((w) => !w)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#151E32]/85 border border-[#283655] hover:border-[#2EE59D]/55 text-xs text-[#94A3B8] hover:text-[#F3F6FC] transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ov-glass hover:border-[#2EE59D]/55 text-xs text-[#94A3B8] hover:text-[#F4F7FF] transition cursor-pointer"
         >
           {wideMode ? <Smartphone className="w-3.5 h-3.5 text-[#2EE59D]" /> : <Maximize2 className="w-3.5 h-3.5 text-[#2EE59D]" />}
-          {wideMode ? 'Mobile App Frame' : 'Expand View'}
+          {wideMode ? 'Mobile App Frame' : 'Wide Dashboard'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setPreviewMode((m) => (m === 'pin' ? 'home' : m === 'home' ? null : 'pin'))}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ov-glass hover:border-[#38BDF8]/55 text-xs text-[#38BDF8] transition cursor-pointer"
+        >
+          <Eye className="w-3.5 h-3.5" />
+          {previewMode === 'pin'
+            ? 'Preview: Home Screen'
+            : previewMode === 'home'
+              ? 'Exit Preview'
+              : 'Preview PIN / Home'}
         </button>
       </div>
 
-      {/* Main 3D Glass Mobile App Shell */}
+      {/* Main Living Vault App Shell */}
       <div
         className={`relative z-10 w-full ${
-          wideMode ? 'max-w-2xl' : 'max-w-[430px]'
-        } h-[100dvh] sm:h-[min(92vh,840px)] sm:rounded-[2.2rem] bg-[#0B101D]/95 backdrop-blur-md border-0 sm:border sm:border-[#283655] shadow-[0_28px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col transition-[max-width] duration-200`}
+          wideMode ? 'max-w-4xl' : 'max-w-[430px]'
+        } h-[100dvh] sm:h-[min(92vh,840px)] sm:rounded-[28px] ov-glass-gradient-border overflow-hidden flex flex-col transition-[max-width] duration-200`}
       >
         {toast && (
-          <div className="absolute top-3 inset-x-3 z-50 rounded-2xl bg-[#1D2842]/95 border border-[#2EE59D]/60 px-3.5 py-2.5 shadow-xl flex items-center gap-2 text-xs text-[#F3F6FC]">
+          <div className="absolute top-3 inset-x-3 z-50 rounded-2xl ov-glass border-[#2EE59D]/60 px-3.5 py-2.5 shadow-xl flex items-center gap-2 text-xs text-[#F4F7FF]">
             <CheckCircle2 className="w-4 h-4 text-[#2EE59D] shrink-0" />
             <span>{toast}</span>
           </div>
         )}
 
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          {!isSetupComplete ? (
+          {previewMode === 'pin' ? (
+            <LockVaultScreen
+              mainGmail={PREVIEW_SAMPLE_META.mainGmail}
+              pinError={pinError}
+              isBusy={false}
+              fingerprintReady={true}
+              onUnlockPin={(entered) => {
+                if (entered === '1234') {
+                  setPinError('');
+                  setUnlockBurstMethod('4-Digit PIN');
+                  setTimeout(() => {
+                    setUnlockBurstMethod(null);
+                    setPreviewMode('home');
+                  }, 520);
+                } else {
+                  setPinError('Wrong PIN (try 1234 in preview)');
+                }
+              }}
+              onUnlockFingerprint={() => {
+                setUnlockBurstMethod('Fingerprint');
+                setTimeout(() => {
+                  setUnlockBurstMethod(null);
+                  setPreviewMode('home');
+                }, 520);
+              }}
+              onSwitchAccount={() => setPreviewMode('home')}
+            />
+          ) : previewMode === 'home' ? (
+            <VaultHome
+              mainGmail={PREVIEW_SAMPLE_META.mainGmail}
+              accounts={PREVIEW_FAKE_ACCOUNTS}
+              filteredAccounts={previewFiltered}
+              distinctGmails={previewGmails}
+              staleCount={PREVIEW_FAKE_ACCOUNTS.filter((a) => isAccountStale(a)).length}
+              reusedCount={0}
+              searchQuery={searchQuery}
+              selectedGmail={selectedGmail}
+              selectedCategory={selectedCategory}
+              staleOnly={staleOnly}
+              wideMode={wideMode}
+              onSearchChange={setSearchQuery}
+              onSelectGmail={setSelectedGmail}
+              onSelectCategory={setSelectedCategory}
+              onResetFilters={() => {
+                setSearchQuery('');
+                setSelectedGmail(null);
+                setSelectedCategory(null);
+                setStaleOnly(false);
+              }}
+              onToggleStaleOnly={() => {
+                setStaleOnly((s) => !s);
+                setSelectedGmail(null);
+              }}
+              onOpenAccount={() => showToast('Detail screen comes in Phase 2 after your review.')}
+              onQuickUpdatePassword={() => showToast('Preview password updated!')}
+              onRemoveAccount={() => showToast('Preview remove action confirmed!')}
+              onAddClick={() => showToast('Add screen comes in Phase 2 after your review.')}
+              onLockClick={() => setPreviewMode('pin')}
+              onOpenProfile={() => showToast('Profile screen comes in Phase 2 after your review.')}
+            />
+          ) : !isSetupComplete ? (
             <SetupVaultScreen
               isBusy={isBusy}
               onRequestOtp={handleRequestOtp}
@@ -919,6 +1050,7 @@ export default function App() {
               selectedGmail={selectedGmail}
               selectedCategory={selectedCategory}
               staleOnly={staleOnly}
+              wideMode={wideMode}
               onSearchChange={setSearchQuery}
               onSelectGmail={setSelectedGmail}
               onSelectCategory={setSelectedCategory}
@@ -948,50 +1080,20 @@ export default function App() {
           )}
         </div>
 
-        {isSetupComplete && isUnlocked && !selectedAccount && (
-          <nav className="border-t border-[#283655] bg-[#0F1626]/95 backdrop-blur-md grid grid-cols-4 py-2 px-2">
-            <button
-              type="button"
-              onClick={() => { setTab('home'); setEditingAccountId(null); }}
-              className={`py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-medium transition cursor-pointer ${
-                tab === 'home' ? 'text-[#2EE59D] bg-[#2EE59D]/12' : 'text-[#94A3B8]'
-              }`}
-            >
-              <Shield className="w-4 h-4" />
-              Vault
-            </button>
-            <button
-              type="button"
-              onClick={() => { setEditingAccountId(null); setTab('add'); }}
-              className={`py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-medium transition cursor-pointer ${
-                tab === 'add' ? 'text-[#2EE59D] bg-[#2EE59D]/12' : 'text-[#94A3B8]'
-              }`}
-            >
-              <PlusCircle className="w-4 h-4" />
-              Add
-            </button>
-            <button
-              type="button"
-              onClick={() => { setEditingAccountId(null); setTab('backup'); }}
-              className={`py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-medium transition cursor-pointer ${
-                tab === 'backup' ? 'text-[#2EE59D] bg-[#2EE59D]/12' : 'text-[#94A3B8]'
-              }`}
-            >
-              <Cloud className="w-4 h-4" />
-              Backup
-            </button>
-            <button
-              type="button"
-              onClick={() => { setEditingAccountId(null); setTab('profile'); }}
-              className={`py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-medium transition cursor-pointer ${
-                tab === 'profile' ? 'text-[#2EE59D] bg-[#2EE59D]/12' : 'text-[#94A3B8]'
-              }`}
-            >
-              <User className="w-4 h-4" />
-              Profile
-            </button>
-          </nav>
+        {((isSetupComplete && isUnlocked && !selectedAccount) || previewMode === 'home') && (
+          <FloatingGlassDock
+            activeTab={previewMode === 'home' ? 'home' : tab}
+            onSelectTab={(nextTab) => {
+              if (previewMode === 'home') {
+                setTab(nextTab);
+                return;
+              }
+              setEditingAccountId(null);
+              setTab(nextTab);
+            }}
+          />
         )}
+        <ParticleBurst burstKey={burstKey} />
       </div>
     </div>
   );
