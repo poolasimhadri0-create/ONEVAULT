@@ -290,24 +290,6 @@ fun BackupSyncScreen(
                     }
                 }
 
-                OutlinedTextField(
-                    value = backendBaseUrl,
-                    onValueChange = { backendBaseUrl = it },
-                    label = { Text("Sync Server URL (AWS EC2 Backend)") },
-                    singleLine = true,
-                    colors = vaultTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedButton(
-                    onClick = onTestBackendConnection,
-                    border = BorderStroke(1.dp, VaultColors.EmeraldPrimary.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Test Cloud / MySQL Connection", color = VaultColors.EmeraldPrimary)
-                }
-
                 Button(
                     onClick = {
                         onUpdateSecurityPreferences(biometricEnabled, autoLockSeconds, backendBaseUrl)

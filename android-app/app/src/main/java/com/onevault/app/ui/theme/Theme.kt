@@ -10,15 +10,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object VaultColors {
-    val ObsidianBg = Color(0xFF070B14)
-    val SurfaceDark = Color(0xFF0F1626)
-    val CardSurface = Color(0xFF151E32)
-    val CardElevated = Color(0xFF1D2842)
+    val ObsidianBg = Color(0xFF05070F)
+    val SurfaceDark = Color(0xFF0D1326)
+    val CardSurface = Color(0xFF121A30)
+    val CardElevated = Color(0xFF1A2542)
     val CardBorder = Color(0xFF283655)
 
     val EmeraldPrimary = Color(0xFF2EE59D)
     val EmeraldDark = Color(0xFF06291C)
-    val IndigoAccent = Color(0xFF6C8CFF)
+    val IndigoAccent = Color(0xFF8B5CF6)
     val CyanGlow = Color(0xFF38BDF8)
     val SkyCyan = CyanGlow
 
