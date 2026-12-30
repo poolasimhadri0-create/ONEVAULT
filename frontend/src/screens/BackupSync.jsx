@@ -1,19 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  Activity,
   CheckCircle2,
   Clock,
   Download,
   FileUp,
   Fingerprint,
   Puzzle,
-  RefreshCw,
   ShieldCheck,
   Smartphone,
-  WifiOff,
 } from 'lucide-react';
-import { VaultApi } from '../security/apiClient.js';
 import { hasRegisteredFingerprint } from '../security/biometricWebAuthn.js';
 
 const AUTO_LOCK_OPTIONS = [
@@ -26,48 +22,11 @@ const AUTO_LOCK_OPTIONS = [
 export function BackupSync({
   meta,
   accountCount,
-  backendConnected,
   onExportBackup,
   onImportBackup,
   onToggleFingerprint,
   onUpdateSettings,
 }) {
-  const [healthState, setHealthState] = useState({
-    checking: false,
-    ok: backendConnected,
-    latencyMs: null,
-    checkedAt: null,
-    detail: backendConnected ? 'Connected' : 'Checking...',
-  });
-
-  const checkHealth = async () => {
-    setHealthState((s) => ({ ...s, checking: true }));
-    const t0 = performance.now();
-    try {
-      const res = await VaultApi.health(meta?.backendBaseUrl);
-      const ms = Math.round(performance.now() - t0);
-      setHealthState({
-        checking: false,
-        ok: true,
-        latencyMs: ms,
-        checkedAt: new Date().toLocaleTimeString(),
-        detail: res?.status || 'Healthy',
-      });
-    } catch (err) {
-      setHealthState({
-        checking: false,
-        ok: false,
-        latencyMs: null,
-        checkedAt: new Date().toLocaleTimeString(),
-        detail: err?.message || 'Offline',
-      });
-    }
-  };
-
-  useEffect(() => {
-    checkHealth();
-  }, [meta?.backendBaseUrl]);
-
   const currentAutoLock = meta?.autoLockSeconds ?? 60;
   const [fpEnabled, setFpEnabled] = useState(() =>
     Boolean(meta?.fingerprintEnabled || hasRegisteredFingerprint())
@@ -132,37 +91,6 @@ export function BackupSync({
             Last backup: {new Date(meta.lastBackupAtMillis).toLocaleString()}
           </p>
         )}
-      </div>
-
-      {/* Live /api/health Card */}
-      <div className="glass-card rounded-[24px] p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            {healthState.ok ? (
-              <Activity className="w-4 h-4 text-[#2EE59D]" />
-            ) : (
-              <WifiOff className="w-4 h-4 text-[#FB7185]" />
-            )}
-            <div>
-              <h2 className="text-xs font-bold text-[#F3F6FC]">Backend & Database Health</h2>
-              <p className="text-[11px] text-[#94A3B8]">
-                {healthState.ok
-                  ? `${healthState.detail} • ${healthState.latencyMs ?? 0} ms`
-                  : healthState.detail}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={checkHealth}
-            disabled={healthState.checking}
-            className="min-h-[40px] px-3 rounded-xl bg-[#070B14]/85 border border-white/10 hover:border-[#2EE59D]/50 text-xs font-semibold text-[#F3F6FC] inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#38BDF8] ${healthState.checking ? 'animate-spin' : ''}`} />
-            Check
-          </button>
-        </div>
       </div>
 
       {/* Auto-Lock Timer + Biometrics */}

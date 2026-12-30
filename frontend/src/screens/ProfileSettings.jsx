@@ -262,7 +262,7 @@ export function ProfileSettings({
           <div>
             <h2 className="text-sm font-bold text-[#FB7185]">Delete Account</h2>
             <p className="text-xs text-[#94A3B8] mt-0.5 leading-relaxed">
-              Permanently remove your vault, encrypted passwords, and history from this device and backend server.
+              Permanently remove your vault, saved passwords, and history.
             </p>
           </div>
         </div>

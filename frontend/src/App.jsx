@@ -307,7 +307,7 @@ export default function App() {
         deviceTrustToken: auth.device_trust_token,
         connected: true
       });
-      showToast('Vault verified via OTP and connected to MySQL!');
+      showToast('Vault verified and unlocked!');
       return '';
     } catch (err) {
       return err?.message || 'Vault setup failed. Please verify your OTP.';
