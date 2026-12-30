@@ -28,7 +28,7 @@
     overscroll-behavior: none;
   }
 
-  h1, h2, h3, .font-display {
+  h1, h2, h3, .font-display, .font-heading {
     font-family: var(--ov-font-display);
   }
 
@@ -38,14 +38,15 @@
   }
 }
 
-.ov-glass {
-  background: linear-gradient(145deg, rgba(20, 29, 54, 0.82), rgba(9, 13, 27, 0.88));
+.ov-glass,
+.glass-card {
+  background: linear-gradient(145deg, rgba(20, 29, 54, 0.84), rgba(9, 13, 27, 0.90));
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow:
-    0 18px 46px rgba(2, 6, 20, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    0 18px 46px rgba(2, 6, 20, 0.58),
+    inset 0 1px 0 rgba(46, 229, 157, 0.12);
 }
 
 .ov-glass-gradient-border {
